@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#193b35">
+  <title>Agent Relay · 接力工作台</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <a href="#workspace" class="skip">跳到工作区</a>
+  <div class="shell">
+    <aside class="rail">
+      <div class="brand"><span class="brandmark" aria-hidden="true"><i></i><i></i></span><strong>Agent Relay</strong></div>
+      <nav aria-label="工作区导航">
+        <button type="button" data-page="jobs" aria-current="page"><span class="nav-icon grid-icon" aria-hidden="true"></span>任务工作台</button>
+        <button type="button" data-page="approvals"><span class="nav-icon check-icon" aria-hidden="true">✓</span>待审批<span class="nav-count" id="pending-count">0</span></button>
+        <button type="button" data-page="mail"><span class="nav-icon mail-icon" aria-hidden="true"></span>本地信箱</button>
+      </nav>
+      <div class="agents"><h2>代理状态</h2><ul id="agent-list"></ul></div>
+    </aside>
+    <main id="workspace" tabindex="-1">
+      <div class="topbar"><span><span class="local-mark" aria-hidden="true"></span>本地工作区</span><details id="mobile-agents"><summary>代理状态</summary><ul id="mobile-agent-list"></ul></details><span id="connection" data-kind="waiting" role="status"><i></i>正在连接</span></div>
+      <div class="surface">
+        <header class="page-head"><div><h1 id="page-title">任务工作台</h1></div>
+          <div class="actions"><button class="btn demo" id="demo" type="button"><span aria-hidden="true">▷</span> 一键演示</button><button class="btn primary" id="new-run" type="button"><span aria-hidden="true">＋</span> 新建任务</button></div>
+        </header>
+        <p id="notice" class="notice" role="status" aria-live="polite" hidden></p>
+        <div id="stats" class="stats">
+          <div><span>全部任务</span><b data-stat="all">—</b></div><div><span>执行中</span><b data-stat="running">—</b></div>
+          <div><span>待本地审批</span><b data-stat="pending">—</b></div><div><span>已完成</span><b data-stat="done">—</b></div>
+        </div>
+        <section id="job-workspace" class="split">
+          <div class="panel queue"><div class="panel-heading"><h2 id="queue-title">任务队列</h2><span class="count" id="queue-count">0</span></div>
+            <div class="queue-filter" id="queue-filter"><label for="filter">状态</label><select id="filter"><option value="all">全部状态</option><option value="running">执行中</option><option value="pending">待审批</option><option value="done">已完成</option><option value="other">已驳回或异常</option></select></div>
+            <div class="list" id="jobs-list"></div><p class="empty-list" id="no-jobs">正在读取任务…</p>
+          </div>
+          <div class="panel detail" id="detail">
+            <div class="detail-empty" id="detail-empty"><div class="relay-symbol" aria-hidden="true"><i></i><span>⇄</span><i></i></div><h2>尚未选择任务</h2><p>运行一次演示，查看编写、复审和本地验收的完整记录。</p></div>
+            <div id="job-detail" hidden>
+              <div class="detail-head"><div class="badges"><span id="detail-mode" class="pill"></span><span id="detail-status" class="pill"></span></div><h2 id="detail-title"></h2><p id="detail-brief"></p>
+                <div class="route-line" aria-label="代理分工"><span>编写</span><strong id="builder"></strong><b aria-hidden="true">→</b><span>复审</span><strong id="reviewer"></strong></div></div>
+              <section class="work-info" id="work-info" aria-label="代码工作包" hidden>
+                <dl id="work-fields">
+                  <div><dt>项目</dt><dd id="work-project"></dd></div><div><dt>任务卡</dt><dd id="work-card"></dd></div>
+                  <div><dt>Codex 模型</dt><dd id="work-model"></dd></div><div><dt>派工席位</dt><dd id="work-seat"></dd></div>
+                  <div class="wide"><dt>工作分支</dt><dd id="work-branch"></dd></div>
+                  <div class="wide"><dt>工作目录</dt><dd id="work-worktree"></dd></div>
+                  <div class="wide"><dt>Relay 任务编号</dt><dd id="work-id"></dd></div>
+                </dl>
+                <a id="open-thread" class="btn" hidden>在 Codex 桌面打开此对话 ↗</a>
+              </section>
+              <div id="decision" class="decision" hidden><div><strong id="decision-title">等待本地验收</strong><p id="decision-hint"></p></div><div class="actions"><button type="button" class="btn primary" id="approve">批准验收</button><button type="button" class="btn" id="reject">驳回</button></div></div>
+              <div id="recovery" class="decision" hidden><div><strong id="recovery-title">任务已中断</strong></div><button type="button" class="btn" id="retry">重试任务</button></div>
+              <div class="panel-heading log-heading"><h3>交接记录</h3><span class="count" id="event-count"></span></div>
+              <ol id="timeline" class="timeline"></ol><p id="no-events" class="empty-list">等待首条交接记录。</p>
+            </div>
+          </div>
+        </section>
+        <section class="panel mailbox" id="mail-workspace" hidden>
+          <div class="panel-heading"><h2>本地信件</h2><span class="pill neutral">只读</span></div>
+          <p id="mail-detail" class="mail-note"></p><div id="letters"></div><p class="empty-list" id="no-letters"></p>
+          <div class="grok-deliveries"><div class="panel-heading"><h3>GrokBot 通知</h3><span id="grok-config" class="pill neutral"></span></div>
+          <div id="deliveries"></div><p class="empty-list" id="no-deliveries">尚无通知记录。</p></div>
+        </section>
+      </div>
+    </main>
+  </div>
+  <dialog id="new-dialog" aria-labelledby="dialog-title">
+    <form id="new-form">
+      <div class="dialog-head"><h2 id="dialog-title">新建接力任务</h2><button type="button" id="close-dialog" class="icon-btn" aria-label="关闭">×</button></div>
+      <label class="field">任务名称<input name="title" autocomplete="off" required placeholder="例如，核对上线验收清单"></label>
+      <label class="field">任务说明<textarea name="brief" rows="4" required placeholder="写明希望代理交付的内容和验收要求"></textarea></label>
+      <fieldset class="mode-pick"><legend>运行模式</legend><label><input type="radio" name="mode" value="demo" checked>本地演示</label><label><input type="radio" name="mode" value="live">真实调用</label></fieldset>
+      <div class="pair"><label class="field">编写代理<select name="builder" required></select></label><label class="field">复审代理<select name="reviewer" required></select></label></div>
+      <p id="agent-hint" class="hint" hidden></p>
+      <label class="approval-toggle"><input name="approval" type="checkbox"><span>由我在本地审批</span></label>
+      <label class="field" id="approval-at" hidden>审批时点<select name="approvalAt"><option value="handoff">发送给复审方之前</option><option value="finish">复审通过、结束任务之前</option></select></label>
+      <p class="form-error" id="form-error" role="alert" hidden></p>
+      <div class="dialog-actions"><button type="button" class="btn" id="cancel">取消</button><button class="btn primary" type="submit" id="submit-job">创建并运行</button></div>
+    </form>
+  </dialog>
+</body></html>

@@ -1,0 +1,9 @@
+/data/
+.env*
+*.log
+/agent-relay-portable.zip
+node_modules/
+*.tmp
+*.temp
+*.swp
+*~
