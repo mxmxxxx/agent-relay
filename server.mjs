@@ -10,6 +10,8 @@ import { codeService } from './code-service.mjs';
 import { inspectCard, publicCard } from './code-projects.mjs';
 import { contactPage, contactState } from './grok-contact.mjs';
 
+import { usageReader } from './usage.mjs';
+
 const here=path.dirname(fileURLToPath(import.meta.url));
 const publicFiles=new Map([['/',['index.html','text/html; charset=utf-8']],['/index.html',['index.html','text/html; charset=utf-8']],['/app.js',['app.js','text/javascript; charset=utf-8']],['/styles.css',['styles.css','text/css; charset=utf-8']]]);
 const fail=(code,message)=>Object.assign(new Error(message),{status:code});
@@ -31,6 +33,7 @@ async function payload(req) {
 export async function launch({port=4317,dataDir=path.join(here,'data'),mailboxRoot='',liveEnabled=true,grok={},adapters:provided}={}) {
   const adapters=provided || await createAdapters({workspace:here,liveEnabled});
   const clients=new Set();
+  const usage=usageReader();
   let engine, mailbox, closing=false;
   function snapshot(){
     const contact=contactState(dataDir);
@@ -77,6 +80,7 @@ export async function launch({port=4317,dataDir=path.join(here,'data'),mailboxRo
       const allowed=['127.0.0.1:'+server.address().port,'localhost:'+server.address().port];
       if(!allowed.includes(req.headers.host) || (req.headers.origin && req.headers.origin!=='http://'+req.headers.host)) throw fail(403,'需要本机同源连接。');
       const route=(req.url||'').split('?')[0];
+      if(req.method==='GET' && route==='/api/usage') return json(200,await usage());
       if(req.method==='GET' && route==='/api/state') return json(200,snapshot());
       if(req.method==='GET' && route==='/api/code/catalog') return json(200,await code.catalog());
       if(req.method==='GET' && route==='/onboarding'){

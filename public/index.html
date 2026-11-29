@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#193b35">
+  <meta name="theme-color" content="#322445">
   <title>Agent Relay · 接力工作台</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/styles.css">
@@ -15,11 +15,12 @@
     <aside class="rail">
       <div class="brand"><span class="brandmark" aria-hidden="true"><i></i><i></i></span><strong>Agent Relay</strong></div>
       <nav aria-label="工作区导航">
-        <button type="button" data-page="jobs" aria-current="page"><span class="nav-icon grid-icon" aria-hidden="true"></span>任务工作台</button>
-        <button type="button" data-page="approvals"><span class="nav-icon check-icon" aria-hidden="true">✓</span>待审批<span class="nav-count" id="pending-count">0</span></button>
-        <button type="button" data-page="mail"><span class="nav-icon mail-icon" aria-hidden="true"></span>本地信箱</button>
+        <button type="button" data-page="jobs" aria-current="page">任务</button>
+        <button type="button" data-page="approvals">审批<span class="nav-count" id="pending-count" hidden>0</span></button>
+        <button type="button" data-page="mail">信箱</button>
+        <button type="button" data-page="usage">用量</button>
       </nav>
-      <div class="agents"><h2>代理状态</h2><ul id="agent-list"></ul></div>
+      <details class="agents"><summary>代理状态</summary><ul id="agent-list"></ul></details>
     </aside>
     <main id="workspace" tabindex="-1">
       <div class="topbar"><span><span class="local-mark" aria-hidden="true"></span>本地工作区</span><details id="mobile-agents"><summary>代理状态</summary><ul id="mobile-agent-list"></ul></details><span id="connection" data-kind="waiting" role="status"><i></i>正在连接</span></div>
@@ -32,6 +33,16 @@
           <div><span>全部任务</span><b data-stat="all">—</b></div><div><span>执行中</span><b data-stat="running">—</b></div>
           <div><span>待本地审批</span><b data-stat="pending">—</b></div><div><span>已完成</span><b data-stat="done">—</b></div>
         </div>
+        <section id="usage-workspace" hidden>
+          <div class="usage-head"><p id="usage-status" role="status"></p><button class="btn" id="refresh-usage" type="button">刷新</button></div>
+          <div class="account-deck" id="usage-grid" aria-label="选择软件"></div>
+          <dialog id="account-dialog" aria-labelledby="account-heading">
+            <div class="account-sheet">
+              <form method="dialog" class="account-toolbar"><button class="btn" autofocus>‹ 返回卡叠</button></form>
+              <div id="account-content"></div>
+            </div>
+          </dialog>
+        </section>
         <section id="job-workspace" class="split">
           <div class="panel queue"><div class="panel-heading"><h2 id="queue-title">任务队列</h2><span class="count" id="queue-count">0</span></div>
             <div class="queue-filter" id="queue-filter"><label for="filter">状态</label><select id="filter"><option value="all">全部状态</option><option value="running">执行中</option><option value="pending">待审批</option><option value="done">已完成</option><option value="other">已驳回或异常</option></select></div>

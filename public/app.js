@@ -12,7 +12,7 @@ const eventNames = {
   approval_requested: "请求本地审批", review_revise: "复审要求修改", review_passed: "复审通过",
   handoff_approved: "已批准交接"
 };
-const titles = {jobs: "任务工作台", approvals: "待审批", mail: "本地信箱"};
+const titles = {usage: "Agent 用量", jobs: "任务工作台", approvals: "待审批", mail: "本地信箱"};
 const demoAgents = [
   {id: "demo-builder", label: "演示编写代理", roles: ["build"]},
   {id: "demo-reviewer", label: "演示复审代理", roles: ["review"]}
@@ -252,6 +252,7 @@ function render() {
   const counts = {all: state.jobs.length, running: state.jobs.filter(j => running.has(j.status)).length, pending, done: state.jobs.filter(j => j.status === "completed").length};
   document.querySelectorAll("[data-stat]").forEach(el => put(el, ready ? counts[el.dataset.stat] : "—"));
   put($("pending-count"), pending);
+  $("pending-count").hidden = pending === 0;
   document.querySelectorAll("nav [data-page]").forEach(el => {
     if (page === el.dataset.page) el.setAttribute("aria-current", "page"); else el.removeAttribute("aria-current");
   });
@@ -273,14 +274,17 @@ function render() {
   $("page-title").textContent = titles[page];
   document.title = titles[page] + " · Agent Relay";
   $("stats").hidden = page !== "jobs";
-  $("job-workspace").hidden = page === "mail";
+  $("job-workspace").hidden = page === "mail" || page === "usage";
+  $("usage-workspace").hidden = page !== "usage";
+  $("demo").parentElement.hidden = page === "usage";
   $("mail-workspace").hidden = page !== "mail";
-  if (page === "mail") renderMail(); else renderJobs();
+  if (page === "mail") renderMail(); else if (page !== "usage") renderJobs();
   if (dialog.open) updateOptions(false);
 }
 function gotoPage(next) {
   if (!Object.hasOwn(titles, next)) return;
   page = next;
+  if (page === "usage") loadUsage();
   if (location.hash !== "#" + next) history.replaceState(null, "", "#" + next);
   render();
 }
@@ -454,3 +458,223 @@ if (window.EventSource) {
   connection("定时刷新","waiting");
   setInterval(readState, 3000);
 }
+
+function renderDistribution(metric, updatedAt, details) {
+  const chart = node("div", "distribution");
+  const maximum = Math.max(1, ...metric.bins);
+
+  const end = Date.parse(updatedAt);
+  const date = new Intl.DateTimeFormat("zh-CN", {month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit"});
+  metric.bins.forEach((amount, index) => {
+    const until = end - (6-index) * 86400000;
+    const range = date.format(until - 86400000) + " – " + date.format(until);
+    const label = amount.toLocaleString() + " " + metric.unit;
+    const column = node("div", "usage-column");
+    const bar = node("progress");
+    bar.max = maximum;
+    bar.value = amount;
+    bar.setAttribute("aria-label", range + " · " + label);
+    column.title = range + " · " + label;
+    column.append(bar);
+    chart.append(column);
+    details.append(node("div", "daily-entry", range + " · " + label));
+  });
+  const axis = node("div", "chart-axis");
+  axis.append(node("span", "", "7 天前"), node("span", "", "最近 24 小时"));
+  return [chart, axis];
+}
+
+function usageCard(app, updatedAt, expanded) {
+  const card = node("article", "panel usage-card");
+  card.dataset.account = app.name;
+  const heading = node("h3", "", accountTitle(app));
+  heading.id = "account-heading";
+  card.append(heading);
+  const details = node("details", "usage-breakdown");
+  details.open = expanded;
+  details.append(node("summary", "", "查看明细"));
+  const quotas = app.metrics.filter(m => Number.isFinite(m.remaining) || Number.isFinite(m.percent));
+  if (!app.metrics.length) {
+    card.classList.add("unmeasured");
+    card.append(node("p", "", "暂无用量数据"));
+  }
+  if (!quotas.length && ["Grok Bot","Claude Code"].includes(app.name)) {
+    card.append(node("small", "", "暂无有效额度快照"));
+  }
+  const format = new Intl.DateTimeFormat("zh-CN", {month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});
+  for (const metric of quotas) {
+    const remaining = metric.remaining ?? Number((100 - metric.percent).toFixed(2));
+    const label = metric.label.split(" · ").at(-1).replace(/额度(已用|剩余)/, "剩余");
+    const block = node("div", "quota-block");
+    const row = node("div", "metric-row");
+    row.append(node("small", "", label), node("strong", "", remaining + "%"));
+    const gauge = node("progress", "quota-gauge");
+    gauge.max = 100;
+    gauge.value = remaining;
+    gauge.setAttribute("aria-label", app.name + " " + label);
+    block.append(row, gauge);
+    card.append(block);
+    if (metric.reset) block.append(node("small", "", format.format(new Date(metric.reset)) + " 重置"));
+    details.append(node("p", "", metric.label + " · " + format.format(new Date(metric.at)) + " 采样"));
+  }
+  if (app.name === "Claude Code") {
+    const link = node("a", "", "重置时间未记录 · 查看官方用量 ↗");
+    link.href = "https://claude.ai/settings/usage";
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    card.append(link);
+  }
+  for (const metric of app.metrics.filter(m => m.bins)) {
+    const row = node("div", "metric-row");
+    const label = {tokens:"7 天 Token", "条":"7 天消息", "个":"7 天会话"}[metric.unit] || metric.label;
+    row.append(node("small", "", label), node("strong", "", metric.value));
+    card.append(row);
+    details.append(node("small", "", metric.label));
+    const chart = renderDistribution(metric, updatedAt, details);
+    row.after(...chart);
+  }
+  if (details.childElementCount > 1) card.append(details);
+  return card;
+}
+
+const accountDialog = $("account-dialog");
+let usageData;
+let selectedAccount;
+let drawnButton;
+let flight;
+let closingCard = false;
+
+function animateCard(returning, origin = drawnButton.getBoundingClientRect()) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches || !drawnButton.isConnected) {
+    if (returning) accountDialog.close();
+    return;
+  }
+  const sheet = accountDialog.querySelector(".account-sheet");
+  const target = sheet.getBoundingClientRect();
+  const dx = target.left + target.width/2 - origin.left - origin.width/2;
+  const dy = target.top + target.height/2 - origin.top - origin.height/2;
+  const liftX = dx * 0.46, liftY = dy * 0.46 - 18;
+  const front = drawnButton.cloneNode(true);
+  front.classList.remove("is-drawn");
+  front.classList.add("flying-card");
+  front.tabIndex = -1;
+  front.setAttribute("aria-hidden", "true");
+  front.inert = true;
+  const style = getComputedStyle(drawnButton);
+  Object.assign(front.style, {left:origin.left+"px", top:origin.top+"px", width:origin.width+"px",
+    height:origin.height+"px", padding:style.padding, background:style.backgroundColor});
+  accountDialog.append(front);
+  const edge = "perspective(1000px) translate(" + liftX + "px," + liftY + "px) rotateY(89.9deg) rotateZ(-3deg)";
+  const backEdge = "perspective(1000px) translate(" + (liftX-dx) + "px," + (liftY-dy) + "px) rotateY(-89.9deg) rotateZ(-3deg) scaleY(" + Math.min(1, origin.height/target.height) + ")";
+  const options = {duration:480, direction:returning ? "reverse" : "normal", fill:"both"};
+  const animations = [
+    front.animate([
+      {transform:"none",opacity:1,offset:0,easing:"ease-in"},
+      {transform:edge,opacity:1,offset:0.46},
+      {transform:edge,opacity:0,offset:0.461},
+      {transform:edge,opacity:0}
+    ],options),
+    sheet.animate([
+      {transform:backEdge,opacity:0},
+      {transform:backEdge,opacity:0,offset:0.46},
+      {transform:backEdge,opacity:1,offset:0.461,easing:"ease-out"},
+      {transform:"none",opacity:1}
+    ],options)
+  ];
+  flight = animations;
+  Promise.all(animations.map(a => a.finished)).then(() => {
+    if (closingCard) accountDialog.close();
+  }).catch(() => {}).finally(() => {
+    front.remove();
+    for (const a of animations) a.cancel();
+    if (flight === animations) flight = null;
+  });
+}
+
+function returnToDeck(event) {
+  event.preventDefault();
+  if (closingCard) return;
+  closingCard = true;
+  if (flight) {
+    for (const a of flight) a.reverse();
+  } else {
+    animateCard(true);
+  }
+}
+accountDialog.querySelector("form").addEventListener("submit", returnToDeck);
+accountDialog.addEventListener("cancel", returnToDeck);
+function accountTitle(app) {
+  return app.name === "ChatGPT" ? "ChatGPT · Codex" : app.name;
+}
+function renderSelectedAccount() {
+  const app = usageData.apps.find(item => item.name === selectedAccount);
+  if (!app) { accountDialog.close(); return; }
+  const content = $("account-content");
+  const open = Boolean(content.querySelector("details[open]"));
+  const focused = content.contains(document.activeElement) ? document.activeElement.tagName : null;
+  content.replaceChildren(usageCard(app, usageData.updatedAt, open));
+  if (focused === "SUMMARY" || focused === "A") content.querySelector(focused)?.focus();
+}
+accountDialog.addEventListener("close", () => {
+  drawnButton?.classList.remove("is-drawn");
+  drawnButton?.focus({preventScroll:true});
+  drawnButton = null;
+  closingCard = false;
+  selectedAccount = null;
+  $("account-content").replaceChildren();
+});
+function updateDeck(data) {
+  usageData = data;
+  const deck = $("usage-grid");
+  const existing = new Map(Array.from(deck.children, el => [el.dataset.account, el]));
+  for (const app of data.apps) {
+    let button = existing.get(app.name);
+    if (!button) {
+      button = node("button", "deck-card");
+      button.type = "button";
+      button.dataset.account = app.name;
+      button.setAttribute("aria-haspopup", "dialog");
+      button.append(node("strong", "", accountTitle(app)), node("small"), node("span", "deck-arrow", "↗"));
+      button.lastChild.setAttribute("aria-hidden", "true");
+      button.onclick = () => {
+        drawnButton = button;
+        const origin = button.getBoundingClientRect();
+        selectedAccount = app.name;
+        renderSelectedAccount();
+        accountDialog.showModal();
+        button.classList.add("is-drawn");
+        animateCard(false, origin);
+      };
+      deck.append(button);
+    }
+    existing.delete(app.name);
+    const metric = app.metrics[0];
+    let preview = "暂无用量数据";
+    if (metric) {
+      const remaining = metric.remaining ?? (Number.isFinite(metric.percent) ? 100 - metric.percent : null);
+      preview = remaining === null ? "近 7 天 · " + metric.value :
+        metric.label.split(" · ").at(-1).replace(/额度(已用|剩余)/, "剩余") + " " + Number(remaining.toFixed(2)) + "%";
+    }
+    put(button.children[1], preview);
+  }
+  for (const removed of existing.values()) removed.remove();
+  if (accountDialog.open && !flight && !closingCard) renderSelectedAccount();
+}
+
+async function loadUsage() {
+  const button = $("refresh-usage");
+  if (button.disabled) return;
+  button.disabled = true;
+  put($("usage-status"), "正在读取本机记录…");
+  try {
+    const response = await fetch("/api/usage");
+    if (!response.ok) throw Error();
+    const data = await response.json();
+    updateDeck(data);
+    put($("usage-status"), "最近读取 " + new Date(data.updatedAt).toLocaleString());
+  } catch { put($("usage-status"), "读取失败，请刷新重试。"); }
+  finally { button.disabled = false; }
+}
+$("refresh-usage").onclick = loadUsage;
+if (page === "usage") loadUsage();
+setInterval(() => { if (page === "usage" && !document.hidden) loadUsage(); }, 60000);
