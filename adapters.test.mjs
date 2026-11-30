@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { createAdapters, codexArguments, parseVendorOutput, parseClaudeAuthStatus, checkClaudeBeforeStep,
-  antigravityCapabilities, antigravityInvocation } from './adapters.mjs';
+  antigravityCapabilities, antigravityInvocation, antigravityWorktreeCapabilities, antigravityCodeModels,
+  antigravityWorktreeInvocation } from './adapters.mjs';
 
 let adapters;
 const unavailable = { codex: './codex', claude: './claude', antigravity: './agy' };
@@ -138,4 +139,26 @@ test('Antigravity fixtures accept only the successful final response in either d
   for (const invalid of ['{"status":"ERROR","response":"secret-fixture"}','{"event":"step_update"}','broken']) {
     assert.throws(()=>parseVendorOutput('antigravity','build',invalid),e=>e.message.includes('Antigravity')&&!e.message.includes('secret-fixture'));
   }
+});
+
+test('Antigravity worktree build requires sandbox plus an explicit edit mode and maps model tiers safely', () => {
+  const planOnly = '  -p, --print prompt\n  --mode default|plan\n  --sandbox\n  --output-format text|json\n  --disable-slash-commands\n';
+  assert.equal(antigravityWorktreeCapabilities(planOnly), null);
+  assert.deepEqual(antigravityCodeModels(null), []);
+
+  const autoWithModel = planOnly.replace('default|plan', 'default|plan|accept-edits|auto') +
+    '  --input-format stream-json\n  --model <name>\n';
+  const cap = antigravityWorktreeCapabilities(autoWithModel);
+  assert.deepEqual(cap, { format: 'stream', editMode: 'auto', modelFlag: true });
+  assert.deepEqual(antigravityCodeModels(cap), ['antigravity', 'antigravity-pro', 'antigravity-flash']);
+
+  const defaultRun = antigravityWorktreeInvocation(cap, { prompt: 'Implement card', model: 'antigravity' });
+  assert.equal(defaultRun.args[defaultRun.args.indexOf('--mode') + 1], 'auto');
+  assert.ok(defaultRun.args.includes('--sandbox'));
+  assert.ok(!defaultRun.args.includes('--model'));
+  assert.equal(JSON.parse(defaultRun.input).message.content, 'Implement card');
+
+  const proRun = antigravityWorktreeInvocation(cap, { prompt: 'Implement card', model: 'antigravity-pro' });
+  assert.equal(proRun.args[proRun.args.indexOf('--model') + 1], 'gemini-4-carbon-high');
+  assert.throws(() => antigravityWorktreeInvocation(cap, { prompt: 'Implement card', model: 'gpt-5-codex' }), /模型/);
 });

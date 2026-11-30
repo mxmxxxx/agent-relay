@@ -59,6 +59,18 @@ function parseScope(input) {
 function progressRows(input) {
   return input.split(/\r?\n/).filter(l=>l.trim().startsWith('|')).map(l=>l.trim().split('|').slice(1,-1).map(s=>s.replaceAll('\x60','').trim()));
 }
+function parseBuilderRole(value='') {
+  const codex=/\bcodex\b/i.test(value);
+  const antigravity=/\b(?:antigravity|agy)\b/i.test(value);
+  if (codex===antigravity) return null;
+  return antigravity ? 'antigravity' : 'codex';
+}
+function parseReviewerRole(value='') {
+  if (/^\s*\x60?claude\b/i.test(value)) return 'claude';
+  if (/^\s*\x60?(?:antigravity|agy)\b/i.test(value)) return 'antigravity';
+  if (/^\s*\x60?codex\b/i.test(value)) return 'codex';
+  return null;
+}
 export async function inspectCard(root,project,id) {
   aliasCheck(project);
   if (!cardId.test(id)) throw problem(400,'无效的任务卡编号。');
@@ -71,13 +83,15 @@ export async function inspectCard(root,project,id) {
   let body;
   try { body=await git(repo,['show',baseCommit+':'+cardFile]); }
   catch { throw problem(404,'基准分支中未找到已提交的任务卡。'); }
-  if (body.length>7500) throw problem(400,'任务卡超过本机 Claude 审阅的 7500 字符上限。');
+  if (body.length>7500) throw problem(400,'任务卡超过本机审阅的 7500 字符上限。');
   const rows=body.split(/\r?\n/);
   const build=field(rows,['builder','席位 / 引擎','席位/引擎']);
   const review=field(rows,['reviewer','审查']);
+  const builder=parseBuilderRole(build);
+  const reviewer=parseReviewerRole(review);
   const branch=field(rows,['branch','分支']).replaceAll('\x60','');
   const allowedPaths=parseScope(field(rows,['allowed paths','可改路径']));
-  const roleReady=/\bcodex\b/i.test(build) && /^\s*\x60?claude\b/i.test(review);
+  const roleReady=Boolean(builder && reviewer && builder!==reviewer);
   if (!branch.toLowerCase().startsWith('wp/'+id.toLowerCase()+'-') || !/^wp\/[A-Za-z0-9][A-Za-z0-9._-]+$/.test(branch) || branch.includes('..')) throw problem(400,'分支须为 wp/<卡号>-<短名>。');
   const table='docs/tasks/进度.md';
   let ready=false, status='';
@@ -86,13 +100,13 @@ export async function inspectCard(root,project,id) {
     if((await lstat(local)).isSymbolicLink() || (await realpath(local))!==local) throw problem(400,'进度表路径无效。');
     const row=progressRows(await readFile(local,'utf8')).find(r=>r[0]===id);
     status=row?.[5]||'未列入进度表';
-    ready=status==='待派' && row?.[6]===branch && /\bcodex\b/i.test(row[2]) && /^claude\b/i.test(row[3]);
+    ready=status==='待派' && row?.[6]===branch && parseBuilderRole(row?.[2])===builder && parseReviewerRole(row?.[3])===reviewer;
   } else {
     status=field(rows,['status','状态']);
     ready=/^(ready|待派)$/i.test(status);
   }
   const title=rows.find(l=>/^#\s/.test(l))?.replace(/^#\s+/,'')||id;
-  return {project,card:id,title,branch,modelRoles:roleReady,eligible:ready && roleReady,status,allowedPaths,baseCommit,repo,baseRef:config.baseRef,cardFile,body};
+  return {project,card:id,title,branch,builder,reviewer,modelRoles:roleReady,eligible:ready && roleReady,status,allowedPaths,baseCommit,repo,baseRef:config.baseRef,cardFile,body};
 }
 export function publicCard(card) {
   const {repo,body,...rest}=card;

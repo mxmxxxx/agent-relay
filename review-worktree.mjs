@@ -47,7 +47,7 @@ function checkText(value) {
 function checkLocalPaths(value, roots) {
   const normalized = value.replaceAll('\\','/').replace(/\/{2,}/g,'/').toLowerCase();
   if (roots.some(root => root.length > 3 && normalized.includes(root.replaceAll('\\','/').toLowerCase())) ||
-      /\b[a-z]:[\\/]|(?:^|[\s"'=(])\\\\[^\\/\s]+\\[^\\/\s]+|(?:^|[\s"'=(])\/(?:home|users|tmp|private|var|mnt|volumes|opt|etc)\//i.test(value)) {
+      /\b[a-z]:[\\/]|(?:^|[\s"'=(])\\\\[^\\/\s]+\\[^\\/\s]+|(?:^|^[+-]|[\s"'=(])\/(?:home|users|tmp|private|var|mnt|volumes|opt|etc)\//im.test(value)) {
     stop('任务或差异包含机器绝对路径，请先脱敏。');
   }
 }

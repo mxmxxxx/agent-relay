@@ -136,7 +136,7 @@ function samePath(left, right) {
     path.relative(path.toNamespacedPath(left), path.toNamespacedPath(right)) === '';
 }
 
-async function worktreePath(input) {
+export async function worktreePath(input) {
   if (typeof input !== 'string' || !path.isAbsolute(input)) throw new Error('需要独立 Git 工作树的绝对路径。');
   const cwd = await realpath(input);
   const marker = path.join(cwd, '.git');

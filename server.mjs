@@ -6,7 +6,7 @@ import { parseArgs } from 'node:util';
 import { createEngine } from './engine.mjs';
 import { createAdapters } from './adapters.mjs';
 import { createMailbox } from './mailbox.mjs';
-import { codeService } from './code-service.mjs';
+import { codeService, modelMatchesBuilder } from './code-service.mjs';
 import { inspectCard, publicCard } from './code-projects.mjs';
 import { contactPage, contactState } from './grok-contact.mjs';
 
@@ -14,6 +14,9 @@ import { usageReader } from './usage.mjs';
 
 const here=path.dirname(fileURLToPath(import.meta.url));
 const publicFiles=new Map([['/',['index.html','text/html; charset=utf-8']],['/index.html',['index.html','text/html; charset=utf-8']],['/app.js',['app.js','text/javascript; charset=utf-8']],['/styles.css',['styles.css','text/css; charset=utf-8']]]);
+for (const icon of ['chatgpt','claude','grok','cue','antigravity','muse']) {
+  publicFiles.set('/icons/' + icon + '.png', ['icons/' + icon + '.png', 'image/png']);
+}
 const fail=(code,message)=>Object.assign(new Error(message),{status:code});
 
 async function payload(req) {
@@ -82,6 +85,7 @@ export async function launch({port=4317,dataDir=path.join(here,'data'),mailboxRo
       const route=(req.url||'').split('?')[0];
       if(req.method==='GET' && route==='/api/usage') return json(200,await usage());
       if(req.method==='GET' && route==='/api/state') return json(200,snapshot());
+      if(req.method==='GET' && route==='/api/agents') return json(200,{agents:snapshot().agents});
       if(req.method==='GET' && route==='/api/code/catalog') return json(200,await code.catalog());
       if(req.method==='GET' && route==='/onboarding'){
         const guide=readFileSync(path.join(here,'GROK-ONBOARDING.md'));
@@ -92,7 +96,9 @@ export async function launch({port=4317,dataDir=path.join(here,'data'),mailboxRo
         const [,project,card,model]=preview;
         const c=publicCard(await inspectCard(dataDir,project,card));
         const catalog=await code.catalog();
-        if(!catalog.models.includes(model)) throw fail(400,'该模型未列入本机目录。');
+        if(!catalog.models.includes(model) || !modelMatchesBuilder(c.builder || 'codex',model)) {
+          throw fail(400,'该模型未列入本机目录或与卡片构建引擎不匹配。');
+        }
         return json(200,{preview:true,selection:{project,card,model},card:c});
       }
       const contactRoute=/^\/contact\/([a-f0-9]{32})$/.exec(route);
@@ -100,6 +106,12 @@ export async function launch({port=4317,dataDir=path.join(here,'data'),mailboxRo
       const cardRoute=/^\/api\/code\/cards\/([\w-]+)\/([\w-]+)$/.exec(route);
       if(req.method==='GET' && cardRoute)
         return json(200,{card:publicCard(await inspectCard(dataDir,cardRoute[1],cardRoute[2]))});
+      const jobRoute=/^\/api\/jobs\/([a-f0-9-]{36})$/.exec(route);
+      if(req.method==='GET' && jobRoute){
+        const job=engine.list().find(j=>j.id===jobRoute[1]);
+        if(!job) throw fail(404,'未找到任务。');
+        return json(200,{job});
+      }
       const codeJobRoute=/^\/api\/code\/jobs\/([a-f0-9-]{36})$/.exec(route);
       if(req.method==='GET' && codeJobRoute){
         const job=engine.list().find(j=>j.work && j.id===codeJobRoute[1]);

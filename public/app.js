@@ -196,7 +196,12 @@ function renderJobs() {
   const handoff = job.approvalAt === "handoff";
   put($("decision-title"), handoff ? "等待交接审批" : "等待本地验收");
   put($("decision-hint"), handoff ? "批准后，此次交付材料将发送给复审方。" : "代理复审已通过，请检查交接记录后决定。");
-  if (work) put($("decision-hint"), handoff ? "请先核对工作分支。批准后，Claude 将审阅代码差异。" : "请核对 Claude 对当前代码差异的审阅结果。批准后完成此次接力，项目合并由 lead 处理。");
+  if (work) {
+    const reviewerLabel = agentName(job.reviewer);
+    put($("decision-hint"), handoff
+      ? "请先核对工作分支。批准后，" + reviewerLabel + " 将审阅代码差异。"
+      : "请核对 " + reviewerLabel + " 对当前代码差异的审阅结果。批准后完成此次接力，项目合并由 lead 处理。");
+  }
   put($("approve"), handoff ? "批准交接" : "批准验收");
   $("recovery").hidden = !["failed", "interrupted"].includes(job.status);
   const actor = state.agents.find(a => a.id === (job.nextStage === "review" ? job.reviewer : job.builder));
@@ -489,7 +494,9 @@ function usageCard(app, updatedAt, expanded) {
   card.dataset.account = app.name;
   const heading = node("h3", "", accountTitle(app));
   heading.id = "account-heading";
-  card.append(heading);
+  const title = node("div", "account-title");
+  title.append(accountLogo(app), heading);
+  card.append(title);
   const details = node("details", "usage-breakdown");
   details.open = expanded;
   details.append(node("summary", "", "查看明细"));
@@ -603,6 +610,15 @@ function returnToDeck(event) {
 }
 accountDialog.querySelector("form").addEventListener("submit", returnToDeck);
 accountDialog.addEventListener("cancel", returnToDeck);
+const accountIcons = {"ChatGPT":"chatgpt", "Claude Code":"claude", "Grok Bot":"grok", "Cue":"cue", "Antigravity":"antigravity", "Muse":"muse"};
+function accountLogo(app) {
+  const image = node("img", "account-logo");
+  image.src = "/icons/" + accountIcons[app.name] + ".png";
+  image.alt = "";
+  image.width = 36;
+  image.height = 36;
+  return image;
+}
 function accountTitle(app) {
   return app.name === "ChatGPT" ? "ChatGPT · Codex" : app.name;
 }
@@ -634,7 +650,7 @@ function updateDeck(data) {
       button.type = "button";
       button.dataset.account = app.name;
       button.setAttribute("aria-haspopup", "dialog");
-      button.append(node("strong", "", accountTitle(app)), node("small"), node("span", "deck-arrow", "↗"));
+      button.append(accountLogo(app), node("strong", "", accountTitle(app)), node("small", "deck-preview"), node("span", "deck-arrow", "↗"));
       button.lastChild.setAttribute("aria-hidden", "true");
       button.onclick = () => {
         drawnButton = button;
@@ -655,7 +671,7 @@ function updateDeck(data) {
       preview = remaining === null ? "近 7 天 · " + metric.value :
         metric.label.split(" · ").at(-1).replace(/额度(已用|剩余)/, "剩余") + " " + Number(remaining.toFixed(2)) + "%";
     }
-    put(button.children[1], preview);
+    put(button.querySelector(".deck-preview"), preview);
   }
   for (const removed of existing.values()) removed.remove();
   if (accountDialog.open && !flight && !closingCard) renderSelectedAccount();

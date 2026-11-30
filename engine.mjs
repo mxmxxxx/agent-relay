@@ -244,6 +244,12 @@ export function createEngine({ dataDir, runStep, onChange = () => {} }) {
       const builder = requiredText(input.builder, 'Builder', 100);
       const reviewer = requiredText(input.reviewer, 'Reviewer', 100);
       const spec = { title, brief, builder, reviewer, mode, approval, approvalAt, maxRevisions };
+      if (input.seat !== undefined) {
+        if (typeof input.seat !== 'string' || !/^[a-z0-9][a-z0-9_.-]{0,47}$/i.test(input.seat)) {
+          throw problem(400, 'Seat must be an alphanumeric identifier of at most 48 characters.');
+        }
+        spec.seat = input.seat;
+      }
       if (input.requestId !== undefined) {
         if (typeof input.requestId !== 'string' ||
             !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(input.requestId)) {
@@ -253,13 +259,14 @@ export function createEngine({ dataDir, runStep, onChange = () => {} }) {
         const existing = [...jobs.values()].find(job => job.requestId === spec.requestId);
         if (existing) {
           if (Boolean(existing.work)!==Boolean(trustedWork) ||
+              existing.seat !== spec.seat ||
               Object.entries(spec).some(([key, value]) => existing[key] !== value)) {
             throw problem(409, 'Request ID was already used with different job settings.');
           }
           return structuredClone(existing);
         }
       }
-      const created = event('created', trustedWork?.seat || 'human', builder, brief);
+      const created = event('created', trustedWork?.seat || spec.seat || 'human', builder, brief);
       const saved = save({
         id: randomUUID(), sequence: ++sequence, createdAt: created.at, ...spec,
         ...(trustedWork ? {work:trustedWork} : {}),

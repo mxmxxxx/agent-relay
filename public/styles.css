@@ -216,11 +216,14 @@ input[type=radio],input[type=checkbox] {accent-color:#3a2864}
 .usage-head {display:flex;align-items:center;gap:12px;margin:-8px 0 20px;color:var(--dim);font-size:.85rem}
 .usage-head .btn {min-height:32px;padding:5px 11px;font-size:.82rem}
 .account-deck {display:grid;max-width:640px;padding:4px 0 18px;isolation:isolate}
-.deck-card {--card-fill:#eee7fa;position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:12px;text-align:left;padding:18px clamp(14px,3vw,28px) 32px;color:#34264a;background:var(--card-fill);border:1px solid #cec1df;border-radius:18px;box-shadow:0 -2px 10px #31204809}
+.deck-card {--card-fill:#eee7fa;position:relative;display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:10px;text-align:left;padding:12px clamp(14px,3vw,28px) 32px;color:#34264a;background:var(--card-fill);border:1px solid #cec1df;border-radius:18px;box-shadow:0 -2px 10px #31204809}
 .deck-card+.deck-card {margin-top:-17px}
 .deck-card:nth-child(3n+2) {--card-fill:#e4d8f5}
 .deck-card:nth-child(3n) {--card-fill:#d7c5ee}
 .deck-card:last-child {padding-bottom:18px}
+.account-logo {display:block;width:36px;height:36px;object-fit:contain}
+.account-title {display:flex;align-items:center;gap:10px}
+@media(max-width:420px) { .deck-card {column-gap:6px} .account-logo {width:29px;height:29px} }
 .deck-card strong {font-size:clamp(1rem,2vw,1.22rem);letter-spacing:-.025em}
 .deck-card small {font-variant-numeric:tabular-nums;color:#56416b}
 .deck-arrow {font-size:1.1rem}

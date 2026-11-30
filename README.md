@@ -14,13 +14,13 @@
 
 ## 真实执行与权限
 
-需要 Grok Bot 按任务卡挑选 Codex 模型、开桌面对话并在独立 worktree 改代码时，使用 [Grok Bot 派工与 Claude 代码审阅](GROK-ONBOARDING.md)。这条流程会把 Git 差异交给 Claude；下面的两角色文字模式用于简报与草稿。
+需要 Grok Bot 直接向 Antigravity / Claude 派发协作任务，或按任务卡在独立 Git worktree 改代码并异构审阅时，使用 [Grok Bot 协作与代码派工](GROK-ONBOARDING.md)。
 
-- **Codex CLI** 支持起草或审阅，使用独立临时目录和原厂只读沙箱。**Claude Code** 支持起草或审阅，使用禁工具文本模式。各设备分别安装并登录所选 CLI。若自动发现失败，可在启动环境中用 `RELAY_CODEX_PATH` 或 `RELAY_CLAUDE_PATH` 指定原生命令的绝对路径。
+- **Codex CLI** 支持起草或审阅（只读沙箱），也支持在独立 worktree 中改代码。**Claude Code** 支持起草、文本审阅和 Git 差异审阅，使用禁工具文本模式。各设备分别安装并登录所选 CLI。若自动发现失败，可在启动环境中用 `RELAY_CODEX_PATH` 或 `RELAY_CLAUDE_PATH` 指定原生命令的绝对路径。
 - Claude 显示「待登录」时，在调度台项目目录打开终端运行 `node claude-login.mjs`。也可以用 `node claude-login.mjs --status` 单独核对状态。若任务已在审阅阶段暂停，完成登录后选中原任务并点「重试审阅」。系统会重新检查登录状态，将原草稿交给 Claude，沿用已经完成的起草结果。
 - 真实任务会把这次的简报、上一稿和需要的反馈发给所选服务，并使用相应账号的额度。起草和审阅选择不同执行器。本机结构检查只核对长度及 Markdown 围栏，不等同于另一模型的质量审查。内置任务产生文字成果；发布、提交、合并和改写业务仓库由既有项目流程负责。
-- **Antigravity** 可以通过独立的 `agy` CLI 起草或审阅。启动时会核对 CLI 是否支持计划模式、沙箱与 JSON 输出。可用 `RELAY_ANTIGRAVITY_PATH` 指定可执行文件。若设备只装了 IDE，面板会提示缺少 CLI。适配器已用模拟 CLI 验证，真实模型需要在安装并登录 `agy` 的设备上验收。[Antigravity 官方无界面用法](https://antigravity.google/docs/cli/headless/)
-- **Grok Bot** 使用下文的异步 routine 接口。
+- **Antigravity** 可以通过独立的 `agy` CLI 承担通用起草、文本/差异审阅（`--mode plan --sandbox`），以及任务卡独立 worktree 代码构建（`--mode auto` 或 `accept-edits` 配合 `--sandbox`）。可用 `RELAY_ANTIGRAVITY_PATH` 指定可执行文件。若设备只装了桌面端或 IDE，先安装并登录 `agy` CLI。[Antigravity 官方无界面用法](https://antigravity.google/docs/cli/headless/)
+- **Grok Bot** 可通过 `dispatch.mjs` 向本机发起通用协作任务或仓库任务卡，也可使用下文的异步信箱 routine 接口。
 - 凡需人工选择，操作台会显示本地任务的审批节点。第三方自身的提权、付款或账户确认仍在原应用完成。本地验收不会批准原厂动作。
 - 最多同时执行两项任务，每项默认最多返工两次。API 可设 `maxRevisions: 0` 将外部调用限制为一次起草和一次审阅。进程重启时，未完成的执行会标记中断，手动重试从未完成的阶段继续；等待人工决定的任务保留原状态。对于超时或断线产生的不确定结果，先查看供应商记录，再决定是否重试。
 - `node server.mjs --demo-only` 关闭真实模型执行和对外 webhook，仍可使用本地演示与只读信箱面板。
@@ -46,7 +46,9 @@
 
 | 接口 | 用途 |
 | --- | --- |
-| `POST /api/jobs` | 提交 title、brief、mode、builder、reviewer、approval。可选 approvalAt、maxRevisions、UUID 格式的 requestId。创建真实任务需显式 liveConsent。 |
+| `GET /api/agents` | 返回本机执行器可用状态（不含历史任务与信件），供 `dispatch.mjs` 最小权限探测。 |
+| `GET /api/jobs/<id>` | 按任务 ID 查询单个通用任务或代码任务状态。 |
+| `POST /api/jobs` | 提交 title、brief、mode、builder、reviewer、approval。可选 seat、approvalAt、maxRevisions、UUID 格式的 requestId。创建真实任务需显式 liveConsent。 |
 | `POST /api/jobs/<id>/decision` | 用 approve 或 reject 处理一个待决节点。 |
 | `POST /api/jobs/<id>/retry` | 在核实上一次执行后，显式重试失败或中断的阶段。真实任务需再次带 liveConsent。 |
 

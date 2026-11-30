@@ -34,4 +34,15 @@ test('registered card comes from its committed base, honors readiness, keeps edi
   assert.equal((await inspectCard(root,'fixture','T-01')).eligible,false);
   await writeFile(path.join(repo,'docs','tasks','进度.md'),'| T-01 | Task | Codex | Claude | none | 待派 | wp/T-01-test | |');
   assert.equal((await inspectCard(root,'fixture','T-01')).eligible,true);
+  await rm(path.join(repo,'docs','tasks','进度.md'));
+  await writeFile(path.join(repo,'docs','tasks','T-02.md'),
+    '# T-02 agy task\n- builder: Antigravity\n- reviewer: Claude\n- branch: wp/T-02-agy\n- allowed paths: src/**\n- status: ready\n\nImplement via Antigravity.');
+  await writeFile(path.join(repo,'docs','tasks','T-03.md'),
+    '# T-03 self review\n- builder: Antigravity\n- reviewer: agy\n- branch: wp/T-03-self\n- allowed paths: src/**\n- status: ready\n\nMust reject same vendor.');
+  git('add','-A');git('commit','-m','Add Antigravity cards');
+  const agyCard=await inspectCard(root,'fixture','T-02');
+  assert.equal(agyCard.eligible,true);
+  assert.equal(agyCard.builder,'antigravity');
+  assert.equal(agyCard.reviewer,'claude');
+  assert.equal((await inspectCard(root,'fixture','T-03')).eligible,false);
 });
