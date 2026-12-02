@@ -39,13 +39,13 @@ node "$RELAY_CLI" task antigravity codex "验收方案" "设计登录验收用�
 node "$RELAY_CLI" review claude "复审接口方案" - --model claude-fable-5-2 < review-notes.md
 ```
 
-用户已授权执行时加 `--live`，拿到任务 ID 后用 `wait` 跟踪。此流程从复审直接开始，明确区分指定模型与回执确认的实际模型。`changes_requested` 表示审核已返回修改意见。不要把超出限制的材料静默截断。若在合符外完成整仓审核并保留了 Claude Code 的 JSON 回执，可在本机合符仓库用 `node import-review.mjs receipt.json --title "项目审核" --commit "$REVIEWED_COMMIT" --save` 登记，填写所审提交的完整 SHA，重用真实回执即可。
+用户已授权执行时加 `--live`，拿到任务 ID 后用 `wait` 跟踪。此流程从复审直接开始，明确区分指定模型与回执确认的实际模型。`changes_requested` 表示审核已返回修改意见。不要把超出限制的材料静默截断。若在合符外完成整仓审核并保留了 Claude Code 的 JSON 回执，可在本机合符仓库用 `node import-review.mjs receipt.json --title "项目审核" --commit "$REVIEWED_COMMIT" --save` 登记，填写所审提交的完整 SHA。仅在当前 Codex 对话确实接收了报告时加 `--recipient codex-chat`。
 
 ## 审批与回报
 
 `--approval finish` 在复审通过后等用户最终决定。`handoff` 在首次把稿件交给复审方前等待。`none` 在复审通过后自动完成。用户要求「最后我批准」时选 `finish`。CLI 的 `task` 默认无人工审批，允许返工一次。用 `--revisions 0|1|2` 设置上限。
 
-创建后回传每项任务的本机链接 `http://127.0.0.1:<端口>/#collaboration/<job.id>`。用 `node "$RELAY_CLI" wait <job.id> 30` 等待，或用 `status <job.id>` 读一次。若 `timedOut: true`（退出码 2），继续等待原 ID。批量任务分别读取 `job.status`，等候审批的一项可先交给用户，其他项继续跟进。
+创建后将回执中的 `taskUrl` 作为本机协作视图链接返回给用户。用 `node "$RELAY_CLI" wait <job.id> 30` 等待，或用 `status <job.id>` 读一次。若 `timedOut: true`（退出码 2），继续等待原 ID。批量任务分别读取 `job.status`，等候审批的一项可先交给用户，其他项继续跟进。
 
 - 遇到 `awaiting_approval` 时，说明是等待交接还是最终验收。用户可在任务的协作详情里批准或驳回，也可打开工作台处理。
 - 遇到 `completed` 时，返回交付物、实际复审意见及是否返工。多项并行时逐项列出职责、状态和链接，区分复审通过、任务已完成和仍待人决定。

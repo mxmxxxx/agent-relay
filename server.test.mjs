@@ -22,7 +22,7 @@ test('HTTP, live SSE, local workers, approval before review and automatic return
   for (const [asset, mime] of [
     ['/brand/hefu-mark.svg','image/svg+xml'], ['/brand/hefu-tally.webp','image/webp'],
     ['/license','text/plain'], ['/tally-model.mjs','text/javascript'], ['/tally-view.mjs','text/javascript'],
-    ['/local-agents.mjs','text/javascript'], ['/local-agents.css','text/css'],
+    ['/local-agents.mjs','text/javascript'], ['/state-sync.mjs','text/javascript'], ['/local-agents.css','text/css'],
   ]) {
     const response=await fetch(app.url+asset);
     assert.equal(response.status,200);
@@ -51,7 +51,10 @@ test('HTTP, live SSE, local workers, approval before review and automatic return
   assert.deepEqual(initial.jobs,[]);
   assert.equal(initial.liveEnabled,false);
   const created=await post('/api/jobs',spec);assert.equal(created.status,201);
-  const {job}=await created.json();
+  const receipt=await created.json(), {job}=receipt;
+  assert.ok(initial.instanceId);
+  assert.equal(initial.instanceId,receipt.instanceId);
+  assert.ok(receipt.revision>initial.revision);
   let current;
   do {current=(await next()).jobs.find(j=>j.id===job.id);} while(current?.status!=='awaiting_approval');
   assert.ok(!current.events.some(e=>e.type==='review_started'));
@@ -59,8 +62,13 @@ test('HTTP, live SSE, local workers, approval before review and automatic return
   do {current=(await next()).jobs.find(j=>j.id===job.id);} while(current.status!=='completed');
   assert.ok(current.events.some(e=>e.type==='review_revise'));
   assert.ok(current.events.some(e=>e.type==='review_passed'));
-  assert.equal((await post('/api/jobs/'+job.id+'/decision',{action:'approve'})).status,409);
-  assert.equal((await (await fetch(app.url+'/api/state')).json()).jobs[0].status,'completed');
+  const repeated=await post('/api/jobs/'+job.id+'/decision',{action:'approve'});
+  assert.equal(repeated.status,409);
+  assert.match((await repeated.json()).error,/已不在待审批/);
+  const final=await (await fetch(app.url+'/api/state')).json();
+  assert.equal(final.jobs[0].status,'completed');
+  assert.ok(final.revision>receipt.revision);
+  assert.equal(final.instanceId,receipt.instanceId);
 });
 
 test('a known logged-out reviewer blocks new live work before the builder runs', async t => {

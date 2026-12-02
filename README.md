@@ -39,6 +39,8 @@ ln -s "$PWD/skills/agent-relay" "$HOME/.agents/skills/agent-relay"
 
 ### 把已有材料直接交给 Claude
 
+在工作台点「新建任务」，将「任务类型」切换为「已有原稿，请 Claude 审核」。粘贴原稿、填写模型 ID，确认用量提示后即可送审。协作图会显示本机工作台把原稿交给 Claude，以及 Claude 返回的意见。
+
 从项目目录运行下面的命令，可预览将由哪位代理、哪个模型审核。将 `review-notes.md` 换成你选定的 UTF-8 文本文件，最多 8,000 个字符。确认材料后，在同一命令中加上 `--live` 就会创建真实任务，使用本机 Claude 账户额度。
 
 ```sh
@@ -55,7 +57,7 @@ node dispatch.mjs review claude "复审接口方案" - --model claude-fable-5-2 
 node import-review.mjs receipt.json --title "项目审核" --commit "$REVIEWED_COMMIT"
 ```
 
-登记只保存报告、模型、提交和来源标识，协作图会标明「外部审核回执」。同一份回执重复登记会返回原记录，登记过程不调用模型。
+协作图默认显示 Claude Code 将回执交给本机合符。如果明确知道哪位代理接收了报告，可加 `--recipient codex-chat` 或其他席位标识。合符保存标题、报告、模型、提交、来源标识和接收席位。按相同参数重复登记会返回原记录，登记过程不调用模型。
 
 ## 接入你自己的 agent
 
@@ -117,7 +119,7 @@ node dispatch.mjs agents
 
 ## 本地接口
 
-`GET /api/state` 获取当前实例完整快照。`GET /api/events` 返回持续的 SSE；每次变更和重连都发送最新快照。写接口使用同源 JSON 并带 `X-Relay-Action: 1`。
+`GET /api/state` 获取当前实例完整快照。`GET /api/events` 返回持续的 SSE。慢连接恢复写入时直接获取最新快照，其中包含完整任务记录。快照与写任务回执带有实例标识 `instanceId` 和单调递增的状态版本 `revision`。工作台按版本应用更新，实时连接中断时每三秒查询一次快照。写接口使用同源 JSON 并带 `X-Relay-Action: 1`。
 
 | 接口 | 用途 |
 | --- | --- |
@@ -125,7 +127,7 @@ node dispatch.mjs agents
 | `POST /api/agents/refresh` | 重新探测 CLI 和可读取的登录状态，返回代理清单与检测时间，并通知工作台。 |
 | `GET /api/jobs/<id>` | 按任务 ID 查询单个通用任务或代码任务状态。 |
 | `POST /api/reviews` | 将指定的原稿直接交给 Claude 审核。传入 title、draft、reviewer、model 及明确的 liveConsent，可使用 requestId 幂等重发。 |
-| `POST /api/reviews/import` | 登记已完成的 Claude 回执；CLI 会在本机提取审核正文、模型、版本及来源摘要。 |
+| `POST /api/reviews/import` | 登记已完成的 Claude 回执。CLI 在本机提取审核正文、模型、版本及来源摘要。可选 `recipient` 指定接收席位，默认由本机合符接收。 |
 | `POST /api/jobs` | 提交 title、brief、mode、builder、reviewer、approval。可选 seat、approvalAt、maxRevisions、UUID 格式的 requestId。创建真实任务需显式 liveConsent。 |
 | `POST /api/jobs/<id>/decision` | 用 approve 或 reject 处理一个待决节点。 |
 | `POST /api/jobs/<id>/retry` | 在核实上一次执行后，显式重试失败或中断的阶段。真实任务需再次带 liveConsent。 |

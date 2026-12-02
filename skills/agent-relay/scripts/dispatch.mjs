@@ -13,7 +13,7 @@ const usage = `合符 HEFU · 本机协作与代码派工
   node dispatch.mjs status <jobId>
   node dispatch.mjs wait <jobId> [seconds]
 
-task 与 submit 默认均为预览；追加 --live 才真正启动执行。
+task、review 和 submit 默认预览，追加 --live 才启动执行。
 task 的 brief 传 - 时从标准输入读取任务说明。用 -- 结束选项解析，其后参数按原文接收。wait 默认最多等待 600 秒。
 端口默认为 4317，可用 RELAY_PORT 指定本机服务端口。`;
 
@@ -35,12 +35,14 @@ async function readStdin(stream = process.stdin, preserve = false) {
   const chunks = [];
   let bytes = 0;
   for await (const chunk of stream) {
-    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     bytes += buf.length;
     if (bytes > 32_000) throw new Error('任务说明应在 8000 个字符以内。');
     chunks.push(buf);
   }
-  const text = Buffer.concat(chunks).toString('utf8');
+  let text;
+  try { text = new TextDecoder('utf-8', {fatal:true, ignoreBOM:true}).decode(Buffer.concat(chunks)); }
+  catch { throw new Error('标准输入需要有效的 UTF-8 编码。'); }
   return preserve ? text : text.trim();
 }
 
@@ -111,6 +113,7 @@ export async function runDispatch(args, {
     try { data = await response.json(); }
     catch { throw new Error('合符服务返回了非 JSON 响应，HTTP ' + response.status + '。'); }
     if (!response.ok) throw new Error('HTTP ' + response.status + ' · ' + (data.error || '合符请求失败。'));
+    if (data.job?.id) return {...data, taskUrl:base + '/workbench#collaboration/' + encodeURIComponent(data.job.id)};
     return data;
   }
 
@@ -234,14 +237,14 @@ export async function runDispatch(args, {
     const jobPath = '/api/jobs/' + segment(id);
     const deadline = Date.now() + Number(secondsText) * 1000;
     while (true) {
-      const { job } = await request(jobPath);
+      const { job, taskUrl } = await request(jobPath);
       if (!job || String(job.id) !== id) throw new Error('服务返回的任务编号与请求不一致。');
       if (command === 'status' || !['queued', 'building', 'reviewing'].includes(job.status)) {
-        return { data: { job } };
+        return { data: { job, taskUrl } };
       }
       const remaining = deadline - Date.now();
       if (remaining <= 0) {
-        return { data: { job, timedOut: true }, exitCode: 2 };
+        return { data: { job, taskUrl, timedOut: true }, exitCode: 2 };
       }
       await delay(Math.min(2000, remaining));
     }

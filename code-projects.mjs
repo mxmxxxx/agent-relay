@@ -60,6 +60,22 @@ function parseScope(input) {
 function progressRows(input) {
   return input.split(/\r?\n/).filter(l=>l.trim().startsWith('|')).map(l=>l.trim().split('|').slice(1,-1).map(s=>s.replaceAll('\x60','').trim()));
 }
+async function progressText(repo,table,baseRef,baseCommit) {
+  const expected=baseCommit+'\nrefs/heads/'+baseRef;
+  const checkout=()=>git(repo,['rev-parse','HEAD','--symbolic-full-name','HEAD']);
+  if (await checkout()===expected) {
+    const local=path.join(repo,table);
+    let contents='';
+    try {
+      if (!(await lstat(local)).isFile() || (await realpath(local))!==local) throw problem(400,'进度表路径无效。');
+      contents=await readFile(local,'utf8');
+    } catch (error) {
+      if (error.code!=='ENOENT') throw error;
+    }
+    if (await checkout()===expected) return contents;
+  }
+  return git(repo,['show',baseCommit+':'+table]);
+}
 function parseBuilderRole(value='') {
   const codex=/\bcodex\b/i.test(value);
   const antigravity=/\b(?:antigravity|agy)\b/i.test(value);
@@ -95,13 +111,15 @@ export async function inspectCard(root,project,id) {
   const branch=field(rows,['branch','分支']).replaceAll('\x60','');
   const allowedPaths=parseScope(field(rows,['allowed paths','可改路径']));
   const roleReady=Boolean(builder && reviewer && builder!==reviewer);
-  if (!branch.toLowerCase().startsWith('wp/'+id.toLowerCase()+'-') || !/^wp\/[A-Za-z0-9][A-Za-z0-9._-]+$/.test(branch) || branch.includes('..')) throw problem(400,'分支须为 wp/<卡号>-<短名>。');
+  const prefix='wp/'+id.toLowerCase()+'-';
+  if (!branch.startsWith('wp/') || !branch.toLowerCase().startsWith(prefix) || !/^[A-Za-z0-9._-]+$/.test(branch.slice(prefix.length)) ||
+    !(await git(repo,['check-ref-format','--branch',branch]).catch(()=>''))) throw problem(400,'分支须为有效的 Git 分支 wp/<卡号>-<短名>。');
   const table='docs/tasks/进度.md';
   let ready=false, status='';
-  if (await git(repo,['ls-tree','--name-only',baseCommit,'--',table])) {
-    const local=path.join(repo,table);
-    if((await lstat(local)).isSymbolicLink() || (await realpath(local))!==local) throw problem(400,'进度表路径无效。');
-    const row=progressRows(await readFile(local,'utf8')).find(r=>r[0]===id);
+  const tableEntry=await git(repo,['ls-tree',baseCommit,'--',table]);
+  if (tableEntry) {
+    if (!/^100(?:644|755) blob /.test(tableEntry)) throw problem(400,'进度表路径无效。');
+    const row=progressRows(await progressText(repo,table,config.baseRef,baseCommit)).find(r=>r[0]===id);
     status=row?.[5]||'未列入进度表';
     ready=status==='待派' && row?.[6]===branch && parseBuilderRole(row?.[2])===builder && parseReviewerRole(row?.[3])===reviewer;
   } else {

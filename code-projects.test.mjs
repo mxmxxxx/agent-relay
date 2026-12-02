@@ -34,7 +34,19 @@ test('registered card comes from its committed base, honors readiness, keeps edi
   assert.equal((await inspectCard(root,'fixture','T-01')).eligible,false);
   await writeFile(path.join(repo,'docs','tasks','进度.md'),'| T-01 | Task | Codex | Claude | none | 待派 | wp/T-01-test | |');
   assert.equal((await inspectCard(root,'fixture','T-01')).eligible,true);
+  git('switch','-c','other-planning');
+  assert.equal((await inspectCard(root,'fixture','T-01')).eligible,false);
+  git('add','docs/tasks/进度.md');git('commit','-m','Schedule the card on another branch');
+  for (const checkout of ['other-planning','--detach']) {
+    git('switch',checkout);
+    const inspected=await inspectCard(root,'fixture','T-01');
+    assert.equal(inspected.baseCommit,git('rev-parse','main'));
+    assert.equal(inspected.status,'等前置');
+    assert.equal(inspected.eligible,false);
+  }
+  git('switch','main');
   await rm(path.join(repo,'docs','tasks','进度.md'));
+  assert.equal((await inspectCard(root,'fixture','T-01')).eligible,false);
   await writeFile(path.join(repo,'docs','tasks','T-02.md'),
     '# T-02 agy task\n- builder: Antigravity\n- reviewer: Claude\n- branch: wp/T-02-agy\n- allowed paths: src/**\n- status: ready\n\nImplement via Antigravity.');
   await writeFile(path.join(repo,'docs','tasks','T-03.md'),
@@ -45,6 +57,12 @@ test('registered card comes from its committed base, honors readiness, keeps edi
   assert.equal(agyCard.builder,'antigravity');
   assert.equal(agyCard.reviewer,'claude');
   assert.equal((await inspectCard(root,'fixture','T-03')).eligible,false);
+  for (const [id,branch] of [['T-04','wp/T-04-example.lock'],['T-05','wp/T-05-example.'],['T-06','wp/T-06-']]) {
+    const cardPath='docs/tasks/'+id+'.md';
+    await writeFile(path.join(repo,cardPath),card.replaceAll('T-01',id).replace('wp/'+id+'-test',branch));
+    git('add',cardPath);git('commit','-m','Register '+id);
+    await assert.rejects(inspectCard(root,'fixture',id),{status:400,message:/分支/});
+  }
   await writeFile(file, card + '\nPrivate fixture /Users/another-person/Documents/file.txt');
   git('add', 'docs/tasks/T-01.md');git('commit', '-m', 'Add unreviewable brief');
   await assert.rejects(inspectCard(root, 'fixture', 'T-01'), {status:400, message:/绝对路径/});

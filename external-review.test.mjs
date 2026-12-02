@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp, rm} from 'node:fs/promises';
+import {mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {Readable} from 'node:stream';
@@ -29,8 +29,9 @@ test('CLI previews only the selected receipt fields offline, then sends the same
     assert.equal(url, 'http://127.0.0.1:4321/api/reviews/import');
     assert.equal(init.headers['X-Relay-Action'], '1');
     assert.deepEqual(JSON.parse(init.body), preview.review);
-    return Response.json({job:{id:'fixture',status:'recorded'}});
+    return Response.json({job:{id:'fixture',status:'recorded',seat:'system'}});
   }});
+  assert.equal(saved.recipient,'system');
   assert.equal(saved.url, 'http://127.0.0.1:4321/workbench#collaboration/fixture');
 });
 
@@ -57,6 +58,9 @@ test('imports remain terminal, deduplicate across concurrent requests and restar
   assert.equal((await post(route, spec, {origin:'https://example.invalid'})).status, 403);
   assert.equal((await post(route, spec, {'X-Relay-Action':''})).status, 403);
   assert.equal((await post(route, {...spec, session_id:receipt.session_id})).status, 400);
+  for (const recipient of [null, 17, '', 'grok/bot', 'a'.repeat(49)]) {
+    assert.equal((await post(route, {...spec, recipient})).status, 400);
+  }
   const [first, other] = await Promise.all([post(route,spec),post(route,spec)]);
   assert.equal(first.status,200);
   assert.equal(other.status,200);
@@ -66,14 +70,14 @@ test('imports remain terminal, deduplicate across concurrent requests and restar
   assert.equal(job.status,'recorded');
   assert.equal(job.nextStage,null);
   assert.equal(job.builder,undefined);
-  assert.deepEqual(job.externalReview,{sourceKey:spec.sourceKey,model:spec.model,commit});
+  assert.deepEqual(job.externalReview,{sourceKey:spec.sourceKey,model:spec.model,commit,recipient:'system'});
   assert.deepEqual(job.events.map(e => [e.type,e.from,e.to,e.text]), [
-    ['external_review_recorded','claude','codex-chat',receipt.result]
+    ['external_review_recorded','claude','system',receipt.result]
   ]);
-  const history=handoffHistory(job,'codex-chat',false);
+  const history=handoffHistory(job,'system',false);
   assert.equal(history.entries.length,1);
   assert.equal(history.entries[0].kind,'review');
-  for(const part of [{model:'claude-fixture'}, {report:'另一份结果'}, {commit:'99'.repeat(20)}]) {
+  for(const part of [{recipient:'codex-chat'}, {model:'claude-fixture'}, {report:'另一份结果'}, {commit:'99'.repeat(20)}]) {
     assert.equal((await post(route, {...spec, ...part})).status,409);
   }
   assert.equal((await post('/api/jobs/' + job.id + '/retry', {})).status,409);
@@ -82,4 +86,36 @@ test('imports remain terminal, deduplicate across concurrent requests and restar
   app = await start();
   assert.deepEqual((await (await post(route,spec)).json()).job,job);
   assert.deepEqual((await (await fetch(app.url + '/api/state')).json()).jobs, [job]);
+  const secondSpec = reviewFromClaudeReceipt({...receipt, uuid:'22222222-3333-4444-8888-999999999999'}, {...meta,recipient:'grokbot'});
+  const assigned = (await (await post(route, secondSpec)).json()).job;
+  assert.equal(assigned.seat, 'grokbot');
+  assert.equal(handoffHistory(assigned,'grokbot',false).entries[0].to, 'grokbot');
+  assert.equal((await post(route, {...secondSpec,recipient:'codex-chat'})).status, 409);
+  const withoutRecipient = {...secondSpec};
+  delete withoutRecipient.recipient;
+  assert.equal((await post(route, withoutRecipient)).status, 409);
+  // Simulate a receipt recorded by the previous version, including its original job and event IDs.
+  await app.close();
+  const legacy = structuredClone(job);
+  legacy.seat = legacy.events[0].to = 'codex-chat';
+  delete legacy.externalReview.recipient;
+  await writeFile(path.join(dataDir,'jobs',job.id+'.json'),JSON.stringify(legacy));
+  app = await start();
+  assert.deepEqual((await (await post(route,spec)).json()).job,legacy);
+  assert.deepEqual((await (await post(route,{...spec,recipient:'codex-chat'})).json()).job,legacy);
+  assert.equal((await post(route,{...spec,recipient:'grokbot'})).status,409);
+  assert.deepEqual((await (await post(route,secondSpec)).json()).job,assigned);
+});
+
+
+test('receipt files accept a UTF-8 BOM and reject damaged UTF-8 before saving', async () => {
+  const prefixed = Buffer.from('\ufeff'+JSON.stringify(receipt));
+  const preview = await importReview([...args,'--recipient','codex-chat'], {stdin:Readable.from([prefixed])});
+  assert.equal(preview.review.report,receipt.result);
+  assert.equal(preview.review.recipient,'codex-chat');
+  const damaged = Buffer.from(JSON.stringify({...receipt,result:'A#Z'}));
+  damaged[damaged.indexOf('A#Z') + 1] = 0xff;
+  await assert.rejects(importReview([...args,'--save'], {
+    stdin:Readable.from([damaged]),fetchImpl:()=>assert.fail('damaged receipt posted')
+  }), /UTF-8/);
 });
