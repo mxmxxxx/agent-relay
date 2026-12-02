@@ -119,18 +119,25 @@ async function* logs(dir, since) {
   }
 }
 
-async function readEvents(dir, since, visit) {
+async function readEvents(dir, since, now, visit) {
   try {
     for await (const file of logs(dir, since)) {
       const lines = createInterface({ input: createReadStream(file, { encoding: 'utf8' }), crlfDelay: Infinity });
       for await (const line of lines) {
         let event;
         try { event = JSON.parse(line); } catch { continue; }
-        if (Date.parse(event?.timestamp) >= since) visit(event);
+        const at = Date.parse(event?.timestamp);
+        if (at >= since && at <= now) visit(event);
       }
     }
     return true;
   } catch { return false; }
+}
+
+function validCodexWindow(window) {
+  return window && Number.isFinite(window.used_percent) && window.used_percent >= 0 && window.used_percent <= 100
+    && Number.isFinite(window.window_minutes) && window.window_minutes > 0
+    && Number.isFinite(window.resets_at) && Number.isFinite(new Date(window.resets_at * 1000).getTime());
 }
 
 export async function usageSnapshot({ home = homedir(), now = Date.now() } = {}) {
@@ -142,17 +149,17 @@ export async function usageSnapshot({ home = homedir(), now = Date.now() } = {})
     grokQuota(home, now).catch(() => []),
     grokPrompts(home, since, now).catch(() => null),
     antigravityChats(home, since, now).catch(() => null),
-    readEvents(path.join(home, '.claude/projects'), since, e => {
+    readEvents(path.join(home, '.claude/projects'), since, now, e => {
       const m = e.message;
       if (e.type !== 'assistant' || !m?.id || !m.usage) return;
       const total = ['input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens']
         .reduce((n, key) => n + (Number(m.usage[key]) || 0), 0);
       if (!messages.has(m.id) || total > messages.get(m.id).count) messages.set(m.id, { at: Date.parse(e.timestamp), count: total });
     }),
-    readEvents(path.join(home, '.codex/sessions'), since, e => {
+    readEvents(path.join(home, '.codex/sessions'), since, now, e => {
       const limits = e.payload?.rate_limits;
       if (!limits || (limits.limit_id && limits.limit_id !== 'codex')) return;
-      if (!limits.primary && !limits.secondary) return;
+      if (![limits.primary, limits.secondary].some(validCodexWindow)) return;
       if (!latest || Date.parse(e.timestamp) > Date.parse(latest.timestamp)) latest = { timestamp: e.timestamp, limits };
     })
   ]);
@@ -164,7 +171,7 @@ export async function usageSnapshot({ home = homedir(), now = Date.now() } = {})
     if (name === 'Antigravity' && chats !== null) metrics.push(summarize(chats, since, '本机会话 · 按最近用户输入统计', '个'));
     if (name === 'ChatGPT' && codexOK && latest) {
       for (const w of [latest.limits.primary, latest.limits.secondary]) {
-        if (!w || !Number.isFinite(w.used_percent) || !w.window_minutes || !w.resets_at || w.resets_at * 1000 <= now) continue;
+        if (!validCodexWindow(w) || w.resets_at * 1000 <= now) continue;
         const mins = w.window_minutes;
         const period = mins % 1440 === 0 ? mins / 1440 + ' 天' : mins % 60 === 0 ? mins / 60 + ' 小时' : mins + ' 分钟';
         metrics.push({ label: 'Codex · ' + period + '额度已用', percent: w.used_percent, value: w.used_percent + '%', at: latest.timestamp, reset: new Date(w.resets_at * 1000).toISOString() });

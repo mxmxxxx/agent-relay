@@ -9,6 +9,7 @@
   window.addEventListener("hashchange", openSavedWorkspace);
 
   document.addEventListener("DOMContentLoaded", () => {
+    document.getElementById("local-workbench").textContent = location.host;
     const button = document.getElementById("copy-commands");
     const commands = document.getElementById("commands");
     const status = document.getElementById("copy-status");

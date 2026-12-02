@@ -20,7 +20,7 @@ npm start
 
 1. 在工作台点「运行演示」。两个本机执行器会为登录功能编写验收清单、退回一次并修订。全程无需模型账号，也不消耗额度。
 2. 打开[协作视图](http://127.0.0.1:4317/workbench#collaboration)，点进「验收清单接力演示」。圆形节点表示参与者，箭头标出交接和退修方向。点一个节点即可只读它发出或收到的内容，点「全部记录」恢复。勾选「显示调度事件」还可查看启动、审批等记录。这一页的地址可以收藏，稍后在同一个本机工作区打开。
-3. 任务进入「待本地验收」后，点「前往工作台审批」再「批准验收」。工作台会把这项任务标为「已完成」，刷新页面仍可查看记录。
+3. 任务进入「待本地验收」后，在协作详情点击「批准验收」。工作台会把这项任务标为「已完成」，刷新页面仍可查看记录。
 
 ## 从 Codex 对话派工
 
@@ -37,9 +37,29 @@ ln -s "$PWD/skills/agent-relay" "$HOME/.agents/skills/agent-relay"
 
 确认执行后，每项任务都有独立的协作视图链接。一个合符实例最多同时执行两项任务，每项任务内部依次起草、复审。
 
+### 把已有材料直接交给 Claude
+
+从项目目录运行下面的命令，可预览将由哪位代理、哪个模型审核。将 `review-notes.md` 换成你选定的 UTF-8 文本文件，最多 8,000 个字符。确认材料后，在同一命令中加上 `--live` 就会创建真实任务，使用本机 Claude 账户额度。
+
+```sh
+node dispatch.mjs review claude "复审接口方案" - --model claude-fable-5-2 < review-notes.md
+```
+
+命令返回本机任务链接。工作台记录原稿、指定模型、Claude 回执报告的实际模型与审核意见。Claude 建议修改时，任务会停在「建议修改」，你可以调整原稿后再次送审。
+
+### 登记已在 Claude Code 中完成的项目审核
+
+整仓审核也可以先在 Claude Code 中完成，保留 `--output-format json` 的成功回执。用下面的命令预览回执，确认后加 `--save`。将 `REVIEWED_COMMIT` 设为**被审核版本**的完整 Git 提交 SHA。
+
+```sh
+node import-review.mjs receipt.json --title "项目审核" --commit "$REVIEWED_COMMIT"
+```
+
+登记只保存报告、模型、提交和来源标识，协作图会标明「外部审核回执」。同一份回执重复登记会返回原记录，登记过程不调用模型。
+
 ## 接入你自己的 agent
 
-安装并登录所需的 CLI 后，打开[本机代理](http://127.0.0.1:4317/workbench#agents)，点「重新检测」。这里会显示本次检测到的 CLI、可读取的登录状态、Grok Bot 最近一次派工回执，以及正在编写或复审的任务。点任务名称可进入该次协作。仅在切换启动模式时需要重启，例如从 `--demo-only` 切换到真实调用。
+安装并登录所需的 CLI 后，打开[本机代理](http://127.0.0.1:4317/workbench#agents)，点「重新检测」。这里会显示本次检测到的 CLI、可读取的登录状态、Grok Bot 的连通测试回执、最近一次以 `grokbot` 席位提交的真实任务，以及正在编写或复审的任务。点任务名称可进入该次协作。仅在切换启动模式时需要重启，例如从 `--demo-only` 切换到真实调用。
 
 也可以在项目目录运行下面的命令查看最近一次检测结果。
 
@@ -84,6 +104,10 @@ node dispatch.mjs agents
 
 ## 连接 Grok Bot
 
+首次绑定后可从 Bot 对话验证设备连接。在项目目录运行 `node grok-contact.mjs new`，让 Bot 在绑定设备打开 `http://127.0.0.1:4317/contact/<nonce>`，把返回的 `receipt` 回复到对话。将该值交给 `node grok-contact.mjs confirm <nonce> <receipt>`，然后在[本机代理](http://127.0.0.1:4317/workbench#agents)点「重新检测」查看确认时间。[Grok Bot 派工指南](GROK-ONBOARDING.md#从-bot-对话验证设备连接)
+
+需要用共享信箱主动唤醒 Bot 时，可另行配置 webhook。
+
 1. 在 **Grok Bot 桌面应用**为要接单的 Bot 建立 routine，并给此 routine 添加 webhook 触发器。约定它读取指定信件，完成后按既有格式在 `to-lead` 写回，回复栏填写原信编号。用这个 Bot 的正常权限和批准政策处理本地操作。
 2. 在此设备的启动环境设置 `RELAY_NOTIFY_GROK=1`、`GROK_BOT_WEBHOOK_URL` 和 `GROK_BOT_WEBHOOK_KEY`。URL 和 key 来自该 routine，请保留在本机。重新启动服务。
 3. 首次扫描只建立基线。之后出现的、需要答复的 `to-grok` 正式新信会触发一次 POST。请求带 Bearer key，只传事件名、信号编号和工作包编号。正文、客户单据、报价和仓库路径不会随请求发送。
@@ -100,6 +124,8 @@ node dispatch.mjs agents
 | `GET /api/agents` | 返回本机执行器可用状态（不含历史任务与信件），供 `dispatch.mjs` 最小权限探测。 |
 | `POST /api/agents/refresh` | 重新探测 CLI 和可读取的登录状态，返回代理清单与检测时间，并通知工作台。 |
 | `GET /api/jobs/<id>` | 按任务 ID 查询单个通用任务或代码任务状态。 |
+| `POST /api/reviews` | 将指定的原稿直接交给 Claude 审核。传入 title、draft、reviewer、model 及明确的 liveConsent，可使用 requestId 幂等重发。 |
+| `POST /api/reviews/import` | 登记已完成的 Claude 回执；CLI 会在本机提取审核正文、模型、版本及来源摘要。 |
 | `POST /api/jobs` | 提交 title、brief、mode、builder、reviewer、approval。可选 seat、approvalAt、maxRevisions、UUID 格式的 requestId。创建真实任务需显式 liveConsent。 |
 | `POST /api/jobs/<id>/decision` | 用 approve 或 reject 处理一个待决节点。 |
 | `POST /api/jobs/<id>/retry` | 在核实上一次执行后，显式重试失败或中断的阶段。真实任务需再次带 liveConsent。 |

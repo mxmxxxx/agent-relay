@@ -191,3 +191,17 @@ h2 { font-size: clamp(29px, 2.55vw, 40px); line-height: 1.35; letter-spacing: -.
 
 .footer-inner .license-link {margin-inline-start:auto;font-size:.8rem;color:var(--muted)}
 .license-link:hover {text-decoration:underline;text-underline-offset:3px}
+
+.setup-options {min-width:0}
+.setup-links {list-style:none;padding:0;margin:0;border-top:1px solid var(--rule)}
+.setup-links li,.install-elsewhere {padding:12px 0;border-bottom:1px solid var(--rule)}
+.setup-links a,.setup-links summary,.install-elsewhere summary {font-weight:650;color:var(--violet)}
+.setup-options summary {cursor:pointer;padding:5px 0}
+.setup-options li p,.install-elsewhere>p {color:var(--muted);font-size:.91rem;line-height:1.65;margin:6px 0}
+.setup-options li pre {padding:12px;background:#efebf3;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.85rem}
+.install-elsewhere .terminal {margin-top:12px}
+.setup-options summary:focus-visible {outline:3px solid var(--violet);outline-offset:2px}
+@media (pointer:coarse) {
+  .setup-options summary,.setup-links li>a {display:flex;align-items:center;gap:6px;min-height:44px}
+  .setup-options summary {display:list-item;align-content:center}
+}

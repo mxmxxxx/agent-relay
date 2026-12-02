@@ -1,3 +1,4 @@
+import {normalizeReview} from './external-review.mjs';
 import { randomUUID } from 'node:crypto';
 import {
   closeSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync,
@@ -81,12 +82,20 @@ function loadJobs(directory) {
     if (name !== job.id + '.json' || !Array.isArray(job.events) || !Number.isSafeInteger(job.sequence)) {
       throw new Error(`Invalid job snapshot: ${name}`);
     }
-    all.set(job.id, { approvalAt: 'finish', handoffApproved: false, maxRevisions: MAX_REVISIONS, ...job });
+    const loaded = job.kind === 'external_review' ? job : { approvalAt: 'finish', handoffApproved: false, maxRevisions: MAX_REVISIONS, ...job };
+    // Earlier versions left exhausted text reviews pointing at the rejected draft.
+    if (!loaded.work && loaded.status === 'failed' && loaded.nextStage === 'review' &&
+        loaded.revision >= loaded.maxRevisions &&
+        loaded.events.findLast(e => e.type === 'review_revise' || e.type === 'build_result')?.type === 'review_revise') {
+      loaded.nextStage = null;
+      loaded.failureReason = 'revision_limit';
+    }
+    all.set(job.id, loaded);
   }
   return all;
 }
 
-export function createEngine({ dataDir, runStep, onChange = () => {} }) {
+export function createEngine({ dataDir, runStep, onChange = () => {}, validateNewJob }) {
   if (typeof runStep !== 'function' || typeof onChange !== 'function') {
     throw new TypeError('runStep and onChange must be functions.');
   }
@@ -166,6 +175,14 @@ export function createEngine({ dataDir, runStep, onChange = () => {} }) {
         if ((!building || result.verdict !== undefined) && !['pass', 'revise'].includes(result.verdict)) {
           throw new Error('Worker returned an invalid verdict.');
         }
+        if (current.directReview) {
+          if (result.actualModel !== current.directReview.model) throw new Error('审阅回执未确认使用所选模型，任务已停止。');
+          const passed = result.verdict === 'pass';
+          const directReview = {...current.directReview, actualModel:result.actualModel, verdict:result.verdict};
+          change(id, {status:passed ? 'completed' : 'changes_requested', nextStage:null, directReview},
+            event(passed ? 'review_passed' : 'review_revise', agent, current.seat, output));
+          return;
+        }
         if (building) {
           if (current.approval && current.approvalAt === 'handoff' && !current.handoffApproved) {
             change(id, { status: 'awaiting_approval', nextStage: 'review' },
@@ -180,7 +197,9 @@ export function createEngine({ dataDir, runStep, onChange = () => {} }) {
         if (result.verdict === 'revise') {
           const feedback = event('review_revise', agent, current.builder, output);
           if (current.revision >= current.maxRevisions) {
-            change(id, { status: 'failed' }, feedback,
+            // Code reviews can be retried after an operator edits the worktree. Text drafts are immutable.
+            const stopped = current.work ? {status:'failed'} : {status:'failed', nextStage:null, failureReason:'revision_limit'};
+            change(id, stopped, feedback,
               event('failed', 'system', 'human', `Review requested changes. Revision limit reached (${current.maxRevisions}).`));
             return;
           }
@@ -206,6 +225,35 @@ export function createEngine({ dataDir, runStep, onChange = () => {} }) {
     }
   }
 
+  function enqueue(input, spec, trustedWork, directReview) {
+    if (input.requestId !== undefined) {
+      if (typeof input.requestId !== 'string' || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(input.requestId)) {
+        throw problem(400, 'Request ID must be a UUID.');
+      }
+      spec.requestId = input.requestId.toLowerCase();
+      const existing = [...jobs.values()].find(job => job.requestId === spec.requestId);
+      if (existing) {
+        if (Boolean(existing.work) !== Boolean(trustedWork) ||
+            (trustedWork && ['project','card','model','seat'].some(key => existing.work[key] !== trustedWork[key])) ||
+            existing.directReview?.model !== directReview?.model || existing.seat !== spec.seat ||
+            Object.entries(spec).some(([key,value]) => existing[key] !== value)) {
+          throw problem(409, 'Request ID was already used with different job settings.');
+        }
+        return structuredClone(existing);
+      }
+    }
+    validateNewJob?.(input, trustedWork, directReview);
+    const recipient = directReview ? spec.reviewer : spec.builder;
+    const created = event('created', trustedWork?.seat || spec.seat || 'human', recipient, spec.brief);
+    const saved = save({
+      id:randomUUID(), sequence:++sequence, createdAt:created.at, ...spec,
+      ...(trustedWork ? {work:trustedWork} : {}), ...(directReview ? {directReview} : {}),
+      handoffApproved:false, revision:0, status:'queued', nextStage:directReview ? 'review' : 'build', events:[created],
+    });
+    schedule();
+    return saved;
+  }
+
   function schedule() {
     if (closed || scheduled) return;
     scheduled = true;
@@ -224,8 +272,34 @@ export function createEngine({ dataDir, runStep, onChange = () => {} }) {
   }
 
   return {
+    get(id) {
+      const job = jobs.get(id);
+      return job ? structuredClone(job) : null;
+    },
     list() {
       return [...jobs.values()].sort((a, b) => b.sequence - a.sequence).map(job => structuredClone(job));
+    },
+    importReview(input) {
+      ensureOpen();
+      const {sourceKey, title, commit, model, report} = normalizeReview(input);
+      // A namespaced receipt digest gives concurrent imports and restarts the same job ID.
+      const id = [sourceKey.slice(0,8), sourceKey.slice(8,12), '8' + sourceKey.slice(13,16),
+        'a' + sourceKey.slice(17,20), sourceKey.slice(20,32)].join('-');
+      const existing = jobs.get(id);
+      if (existing) {
+        if (existing.kind !== 'external_review' || existing.externalReview.sourceKey !== sourceKey ||
+            existing.title !== title || existing.externalReview.commit !== commit ||
+            existing.externalReview.model !== model || existing.events[0].text !== report) {
+          throw problem(409, '该来源回执已登记，内容或关联的提交不同。');
+        }
+        return structuredClone(existing);
+      }
+      const recorded = event('external_review_recorded', 'claude', 'codex-chat', report);
+      return save({
+        id, sequence:++sequence, title, kind:'external_review', mode:'external', status:'recorded',
+        seat:'codex-chat', reviewer:'claude', externalReview:{sourceKey, commit, model},
+        nextStage:null, createdAt:recorded.at, events:[recorded]
+      });
     },
     create(input, trustedWork) {
       ensureOpen();
@@ -250,31 +324,24 @@ export function createEngine({ dataDir, runStep, onChange = () => {} }) {
         }
         spec.seat = input.seat;
       }
-      if (input.requestId !== undefined) {
-        if (typeof input.requestId !== 'string' ||
-            !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(input.requestId)) {
-          throw problem(400, 'Request ID must be a UUID.');
-        }
-        spec.requestId = input.requestId.toLowerCase();
-        const existing = [...jobs.values()].find(job => job.requestId === spec.requestId);
-        if (existing) {
-          if (Boolean(existing.work)!==Boolean(trustedWork) ||
-              existing.seat !== spec.seat ||
-              Object.entries(spec).some(([key, value]) => existing[key] !== value)) {
-            throw problem(409, 'Request ID was already used with different job settings.');
-          }
-          return structuredClone(existing);
-        }
+      return enqueue(input, spec, trustedWork);
+    },
+    createReview(input) {
+      ensureOpen();
+      if (!input || input.reviewer !== 'claude' || (input.seat !== undefined && input.seat !== 'codex-chat')) {
+        throw problem(400, '直接审核使用 codex-chat 席位与 Claude 审阅者。');
       }
-      const created = event('created', trustedWork?.seat || spec.seat || 'human', builder, brief);
-      const saved = save({
-        id: randomUUID(), sequence: ++sequence, createdAt: created.at, ...spec,
-        ...(trustedWork ? {work:trustedWork} : {}),
-        handoffApproved: false, revision: 0,
-        status: 'queued', nextStage: 'build', events: [created],
-      });
-      schedule();
-      return saved;
+      if (Object.keys(input).some(k => !['reviewer','seat','title','draft','model','requestId','liveConsent'].includes(k))) {
+        throw problem(400, '直接审核收到了不支持的参数。');
+      }
+      const model = input.model;
+      if (typeof model !== 'string' || model.length > 128 || !/^claude-[a-z0-9]+(?:-[a-z0-9]+)+$/.test(model)) {
+        throw problem(400, '请指定完整 Claude 模型 ID，例如 claude-fable-5-2。');
+      }
+      const title = requiredText(input.title, 'Title', 250);
+      requiredText(input.draft, 'Draft', 8000);
+      const spec = {title, brief:input.draft, mode:'live', reviewer:'claude', seat:'codex-chat', approval:false, approvalAt:'finish', maxRevisions:0};
+      return enqueue(input, spec, undefined, {model,actualModel:null,verdict:null});
     },
     decide(id, input) {
       ensureOpen();
@@ -292,12 +359,14 @@ export function createEngine({ dataDir, runStep, onChange = () => {} }) {
       return change(id, { status, nextStage: null },
         event(status, 'human', 'system', action === 'approve' ? 'Approved by operator.' : 'Rejected by operator.'));
     },
-    retry(id) {
+    retry(id, validateRetry) {
       ensureOpen();
       const job = lookup(id);
+      if (job.failureReason === 'revision_limit') throw problem(409, '已达返工上限，请根据复审意见调整简报并创建新任务。');
       if (!['failed', 'interrupted'].includes(job.status) || active.has(id)) {
         throw problem(409, 'Only a stopped or failed job can be retried.');
       }
+      validateRetry?.(job);
       const saved = change(id, { status: 'queued' },
         event('retried', 'human', 'system', `Operator requested retry of the ${job.nextStage} stage.`));
       schedule();

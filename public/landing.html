@@ -69,18 +69,30 @@
     <section id="quick-start" class="feature setup" aria-labelledby="setup-heading">
       <div class="section-intro">
         <h2 id="setup-heading">快速开始</h2>
-        <p>准备好 Git 和 Node.js 22 或更高版本，在终端运行这三行命令。服务启动后，打开本机地址 <a href="http://127.0.0.1:4317/">127.0.0.1:4317</a>。</p>
-        <p>想从 Codex 对话派工？<a href="https://github.com/mxmxxxx/agent-relay/blob/main/skills/agent-relay/SKILL.md">使用合符技能 <code>$agent-relay</code></a>。</p>
+        <p>这台电脑上的合符已启动。当前工作台位于 <a href="/workbench#jobs" id="local-workbench">本机服务</a>。</p>
       </div>
-      <div class="terminal">
-        <div class="terminal-bar">
-          <span>终端</span>
-          <button type="button" id="copy-commands" hidden><span class="copy-icon" aria-hidden="true"></span>复制命令</button>
-        </div>
-        <pre><code id="commands">git clone https://github.com/mxmxxxx/agent-relay.git
+      <div class="setup-options">
+        <ul class="setup-links">
+          <li><a href="/workbench#jobs">试用本地演示 <span aria-hidden="true">→</span></a><p>进入工作台后选择「运行演示」，无需模型账号。</p></li>
+          <li><a href="/workbench#agents">检测本机代理 <span aria-hidden="true">→</span></a><p>查看 CLI 登录和派工连接，确认谁可以接单。</p></li>
+          <li><details><summary>从 Codex 对话派工</summary>
+            <p>在 macOS 或 Linux 的仓库根目录运行以下命令。随后在新对话中使用 <code>$agent-relay</code>。</p>
+            <pre><code>mkdir -p "$HOME/.agents/skills"
+ln -s "$PWD/skills/agent-relay" "$HOME/.agents/skills/agent-relay"</code></pre>
+            <a class="text-link" href="https://github.com/mxmxxxx/agent-relay/tree/main/skills/agent-relay">查看配套技能 <span aria-hidden="true">↗</span></a>
+          </details></li>
+        </ul>
+        <details class="install-elsewhere">
+          <summary>在另一台电脑安装合符</summary>
+          <p>需要 Git 和 Node.js 22 或更高版本。使用以下命令启动后，默认从端口 4317 打开工作台。</p>
+          <div class="terminal">
+            <div class="terminal-bar"><span>终端</span><button type="button" id="copy-commands" hidden><span class="copy-icon" aria-hidden="true"></span>复制命令</button></div>
+            <pre><code id="commands">git clone https://github.com/mxmxxxx/agent-relay.git
 cd agent-relay
 npm start</code></pre>
-        <p id="copy-status" class="copy-status" role="status"></p>
+            <p id="copy-status" class="copy-status" role="status"></p>
+          </div>
+        </details>
       </div>
     </section>
     </div>

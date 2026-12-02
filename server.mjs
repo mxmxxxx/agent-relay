@@ -59,7 +59,7 @@ export async function launch({port=4317,dataDir=path.join(here,'data'),mailboxRo
   function agentSnapshot(){
     const contact=contactState(dataDir);
     const agents=adapters.agents.map(a=>a.id==='grokbot' && contact.verifiedAt ?
-      {...a,contactVerifiedAt:contact.verifiedAt,detail:'Grok Bot 已在自己的对话回传本机测试回执。确认时间 '+contact.verifiedAt} : a);
+      {...a,contactVerifiedAt:contact.verifiedAt,detail:'本机已确认此次连通测试返回的回执。确认时间 '+contact.verifiedAt} : a);
     return {agents,agentsCheckedAt,liveEnabled};
   }
   function snapshot(){
@@ -76,7 +76,13 @@ export async function launch({port=4317,dataDir=path.join(here,'data'),mailboxRo
   }
   let code=codeService({dataDir,adapters,liveEnabled});
   // Each stage keeps its own service until it finishes. The next stage reads the latest detection.
-  engine=createEngine({dataDir,runStep:args=>code.runStep(args),onChange:publish});
+  engine=createEngine({
+    dataDir, runStep:args=>code.runStep(args), onChange:publish,
+    validateNewJob(input,work,directReview) {
+      if(directReview) validateRun({...input,mode:'live',brief:input.draft}, 'review');
+      else if(!work) validateRun(input);
+    },
+  });
   async function refreshAgents() {
     if(!pendingDetection) {
       pendingDetection=Promise.resolve().then(detect).then(next=>{
@@ -95,7 +101,7 @@ export async function launch({port=4317,dataDir=path.join(here,'data'),mailboxRo
   catch(error){engine.close();throw error;}
   // A unit of work is addressed to a pair of selected local connectors. Mode and
   // role are checked server-side, even if a stale dashboard shows an old list.
-  function validateRun(input, remainingStage) {
+  function validateRun(input, remainingStage, recheckLoginAtExecution=false) {
     if(input.mode==='live' && !liveEnabled) throw fail(403,'当前实例已关闭真实调用，请在启用真实调用后重试。');
     if(input.mode==='live' && input.liveConsent!==true) throw fail(403,'请确认向所选真实执行器发送任务。');
     if(input.builder===input.reviewer) throw fail(400,'请选择不同的起草者和审阅者。');
@@ -105,10 +111,8 @@ export async function launch({port=4317,dataDir=path.join(here,'data'),mailboxRo
       const agent=adapters.agents.find(a=>a.id===id);
       if(!agent?.available || (agent.roles && !agent.roles.includes(role))) throw fail(400,'执行器不可用或角色不符。');
       if((input.mode==='demo')!==id.startsWith('demo-')) throw fail(400,'执行器与任务模式不符。');
-      if(!remainingStage && input.mode==='live' && agent.authStatus==='logged_out') {
-        // Resubmitting an existing request only retrieves the job. It cannot start another model call.
-        const existing=typeof input.requestId==='string' && engine.list().some(job=>job.requestId===input.requestId.toLowerCase());
-        if(!existing) throw fail(409,loginInstruction(agent)+'完成后到「本机代理」重新检测，再创建任务。');
+      if(!recheckLoginAtExecution && input.mode==='live' && agent.authStatus==='logged_out') {
+        throw fail(409,loginInstruction(agent)+'完成后到「本机代理」重新检测，再继续任务。');
       }
     }
   }
@@ -154,14 +158,14 @@ export async function launch({port=4317,dataDir=path.join(here,'data'),mailboxRo
         return json(200,{card:publicCard(await inspectCard(dataDir,cardRoute[1],cardRoute[2]))});
       const jobRoute=/^\/api\/jobs\/([a-f0-9-]{36})$/.exec(route);
       if(req.method==='GET' && jobRoute){
-        const job=engine.list().find(j=>j.id===jobRoute[1]);
+        const job=engine.get(jobRoute[1]);
         if(!job) throw fail(404,'未找到任务。');
         return json(200,{job});
       }
       const codeJobRoute=/^\/api\/code\/jobs\/([a-f0-9-]{36})$/.exec(route);
       if(req.method==='GET' && codeJobRoute){
-        const job=engine.list().find(j=>j.work && j.id===codeJobRoute[1]);
-        if(!job) throw fail(404,'未找到代码任务。');
+        const job=engine.get(codeJobRoute[1]);
+        if(!job?.work) throw fail(404,'未找到代码任务。');
         return json(200,{job});
       }
       if(req.method==='GET' && route==='/api/events'){
@@ -179,19 +183,25 @@ export async function launch({port=4317,dataDir=path.join(here,'data'),mailboxRo
       if(req.method!=='POST') throw fail(404,'找不到这个页面。');
       if(req.headers['x-relay-action']!=='1') throw fail(403,'缺少本机操作标记。');
       const body=await payload(req);
+      if(route==='/api/reviews') return json(201,{job:engine.createReview(body)});
+      if(route==='/api/reviews/import') return json(200,{job:engine.importReview(body)});
       if(route==='/api/agents/refresh') return json(200,await refreshAgents());
       if(route==='/api/code/jobs') return json(201,{job:await code.submit(engine,body)});
-      if(route==='/api/jobs'){
-        validateRun(body);
-        return json(201,{job:engine.create(body)});
-      }
+      if(route==='/api/jobs') return json(201,{job:engine.create(body)});
       const matched=/^\/api\/jobs\/([a-f0-9-]{36})\/(decision|retry)$/.exec(route);
       if(!matched) throw fail(404,'找不到这个操作。');
-      if(matched[2]==='decision') return json(200,{job:engine.decide(matched[1],body)});
-      const existing=engine.list().find(j=>j.id===matched[1]);
-      if(existing?.work && (!liveEnabled || body.liveConsent!==true)) throw fail(403,'请确认重试代码任务。');
-      if(existing?.mode==='live' && !existing.work) validateRun({...existing,liveConsent:body.liveConsent},existing.nextStage);
-      return json(200,{job:engine.retry(matched[1])});
+      if(matched[2]==='decision'){
+        const existing=engine.get(matched[1]);
+        if(body.action==='approve' && existing?.status==='awaiting_approval' && existing.approvalAt==='handoff') {
+          validateRun({...existing,liveConsent:true},'review');
+        }
+        return json(200,{job:engine.decide(matched[1],body)});
+      }
+      const retried=engine.retry(matched[1],job=>{
+        if(job.work && (!liveEnabled || body.liveConsent!==true)) throw fail(403,'请确认重试代码任务。');
+        if(job.mode==='live' && !job.work) validateRun({...job,liveConsent:body.liveConsent},job.nextStage,true);
+      });
+      return json(200,{job:retried});
     } catch(error) {
       if(res.headersSent) {res.destroy();return;}
       const status=Number.isInteger(error.status)?error.status:500;

@@ -1,3 +1,4 @@
+import {reviewCriteria} from './review-worktree.mjs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -84,6 +85,8 @@ export async function inspectCard(root,project,id) {
   try { body=await git(repo,['show',baseCommit+':'+cardFile]); }
   catch { throw problem(404,'基准分支中未找到已提交的任务卡。'); }
   if (body.length>7500) throw problem(400,'任务卡超过本机审阅的 7500 字符上限。');
+  try { reviewCriteria(body, repo, path.join(root, 'worktrees', project, id)); }
+  catch (error) { throw problem(400, error.message); }
   const rows=body.split(/\r?\n/);
   const build=field(rows,['builder','席位 / 引擎','席位/引擎']);
   const review=field(rows,['reviewer','审查']);

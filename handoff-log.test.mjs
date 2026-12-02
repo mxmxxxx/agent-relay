@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import test from 'node:test';
 import {createEngine} from './engine.mjs';
-import {handoffHistory} from './public/handoff-log.mjs';
+import {eventBody, eventLabel, handoffHistory} from './public/handoff-log.mjs';
 
 test('keeps the actual recipients across approval, revision and resubmission', {timeout: 5_000}, async t => {
   const dataDir = mkdtempSync(join(tmpdir(), 'relay-handoff-'));
@@ -78,4 +78,36 @@ test('preserves system notes and empty verdicts without substituting reviewer sp
   ]);
   assert.equal(handoffHistory(job, 'writer').entries.length, 0);
   assert.deepEqual(handoffHistory({brief: 'Old brief', events: null}), {entries: [], hiddenCount: 0});
+});
+
+test('both views translate only recognized scheduler text while preserving supplier output, notes and raw history', () => {
+  const review = {type:'review_started', from:'system', to:'claude', text:'Review started.'};
+  assert.equal(eventBody(review),'复审已开始。');
+  for (const change of [{type:'created'}, {from:'claude'}, {text:'Review started. Extra'}, {text:'Review started.\n'}]) {
+    const item = {...review, ...change};
+    assert.equal(eventBody(item), item.text);
+  }
+  const failure = {type:'failed', from:'system', text:'Review requested changes. Revision limit reached (2).'};
+  assert.match(eventBody(failure), /返工上限（2 次）/);
+  assert.equal(eventBody({...failure,text:'Unknown vendor failure'}),'Unknown vendor failure');
+  assert.equal(eventBody({...failure,text:failure.text+'\n'}),failure.text+'\n');
+  const history = handoffHistory({events:[review]});
+  assert.equal(history.entries[0].text,review.text);
+  assert.equal(eventBody(history.entries[0]),eventBody(review));
+  assert.equal(history.entries[0].label,eventLabel(review.type));
+  assert.equal(eventLabel('unrecognized_event'),'unrecognized_event');
+});
+
+test('direct review shows the submitted original and the reviewer reply with their real endpoints', () => {
+  const job = {seat:'codex-chat',reviewer:'claude',directReview:{verdict:'revise'},
+    events:[
+      {type:'created',from:'codex-chat',to:'claude',text:'审核原稿'},
+      {type:'review_started',from:'system',to:'claude',text:'Review started.'},
+      {type:'review_revise',from:'claude',to:'codex-chat',text:'Risk in the proposed approach.'}
+    ]};
+  const {entries} = handoffHistory(job,'codex-chat',false);
+  assert.deepEqual(entries.map(e => [e.from,e.to,e.kind,e.text]), [
+    ['codex-chat','claude','brief','审核原稿'],
+    ['claude','codex-chat','review','Risk in the proposed approach.']
+  ]);
 });

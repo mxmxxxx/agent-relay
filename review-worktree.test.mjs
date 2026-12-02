@@ -177,3 +177,14 @@ test('an unrelated repository and empty worktree cannot be passed',async t=>{
   await assert.rejects(collectReview({...f,worktree:second.worktree}),/同一仓库/);
   await assert.rejects(collectReview(f),/没有可以审阅/);
 });
+
+test('parameterized user routes are reviewable without permitting literal machine paths', async t => {
+  const f = await fixture(t);
+  await f.write('src/task.txt', "router.get('/users/:id', handler)\n");
+  const review = args => reviewWorktree({...f, brief:'实现 GET /users/{id}', reviewerCall:async input => {
+    assert.match(input.diff, /users\/:id/);
+    return {verdict:'pass', text:'fixture'};
+  }, ...args});
+  assert.equal((await review({})).verdict, 'pass');
+  await assert.rejects(review({brief:'read /Users/other-user/file'}), /绝对路径/);
+});

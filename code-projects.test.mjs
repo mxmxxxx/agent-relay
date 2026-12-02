@@ -13,7 +13,7 @@ test('registered card comes from its committed base, honors readiness, keeps edi
   await mkdir(path.join(repo,'docs','tasks'),{recursive:true});
   const git=(...args)=>execFileSync('git',['-c','user.name=Test','-c','user.email=test@example.invalid','-c','commit.gpgsign=false','-C',repo,...args],{stdio:'pipe'}).toString().trim();
   git('init','-b','main');
-  const card='# T-01 example\n- builder: Codex\n- reviewer: Claude\n- branch: wp/T-01-test\n- allowed paths: src/**\n- status: ready\n\nOnly touch src.';
+  const card='# T-01 example\n- builder: Codex\n- reviewer: Claude\n- branch: wp/T-01-test\n- allowed paths: src/**\n- status: ready\n\nImplement GET /users/:id in src.';
   const file=path.join(repo,'docs','tasks','T-01.md');
   await writeFile(file,card);await writeFile(path.join(repo,'orig'),'ok');
   git('add','.');git('commit','-m','Initial fixture');
@@ -45,4 +45,7 @@ test('registered card comes from its committed base, honors readiness, keeps edi
   assert.equal(agyCard.builder,'antigravity');
   assert.equal(agyCard.reviewer,'claude');
   assert.equal((await inspectCard(root,'fixture','T-03')).eligible,false);
+  await writeFile(file, card + '\nPrivate fixture /Users/another-person/Documents/file.txt');
+  git('add', 'docs/tasks/T-01.md');git('commit', '-m', 'Add unreviewable brief');
+  await assert.rejects(inspectCard(root, 'fixture', 'T-01'), {status:400, message:/绝对路径/});
 });

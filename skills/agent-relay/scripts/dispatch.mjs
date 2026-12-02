@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 const usage = `合符 HEFU · 本机协作与代码派工
   node dispatch.mjs agents
   node dispatch.mjs task <builder> <reviewer> <title> <brief|-> [seat] [--approval none|handoff|finish] [--revisions 0|1|2] [--live]
+  node dispatch.mjs review claude <title> <draft|-> --model <完整模型ID> [--live]
   node dispatch.mjs models
   node dispatch.mjs inspect <project> <card>
   node dispatch.mjs submit <project> <card> [model] [seat] [--live]
@@ -13,7 +14,7 @@ const usage = `合符 HEFU · 本机协作与代码派工
   node dispatch.mjs wait <jobId> [seconds]
 
 task 与 submit 默认均为预览；追加 --live 才真正启动执行。
-task 的 brief 传 - 时从标准输入读取任务说明。wait 默认最多等待 600 秒。
+task 的 brief 传 - 时从标准输入读取任务说明。用 -- 结束选项解析，其后参数按原文接收。wait 默认最多等待 600 秒。
 端口默认为 4317，可用 RELAY_PORT 指定本机服务端口。`;
 
 const seatPattern = /^[a-z0-9][a-z0-9_.-]{0,47}$/i;
@@ -25,14 +26,12 @@ function segment(value) {
   return encodeURIComponent(value);
 }
 
-function taskRequestId(spec) {
-  const h = createHash('sha256').update('relay-task-v1/' + JSON.stringify([
-    spec.seat, spec.mode, spec.builder, spec.reviewer, spec.approval, spec.approvalAt, spec.maxRevisions, spec.title, spec.brief
-  ])).digest('hex');
+function requestUuid(namespace, fields) {
+  const h = createHash('sha256').update(namespace + JSON.stringify(fields)).digest('hex');
   return [h.slice(0, 8), h.slice(8, 12), '5' + h.slice(13, 16), 'a' + h.slice(17, 20), h.slice(20, 32)].join('-');
 }
 
-async function readStdin(stream = process.stdin) {
+async function readStdin(stream = process.stdin, preserve = false) {
   const chunks = [];
   let bytes = 0;
   for await (const chunk of stream) {
@@ -41,34 +40,46 @@ async function readStdin(stream = process.stdin) {
     if (bytes > 32_000) throw new Error('任务说明应在 8000 个字符以内。');
     chunks.push(buf);
   }
-  return Buffer.concat(chunks).toString('utf8').trim();
+  const text = Buffer.concat(chunks).toString('utf8');
+  return preserve ? text : text.trim();
 }
 
-function parseTaskFlags(tokens) {
+function parseTaskFlags(tokens, command = 'task') {
+  let model;
   let wantsLive = false;
   let approvalMode = 'none';
   let maxRevisions = 1;
   const positional = [];
   for (let i = 0; i < tokens.length; i++) {
     const item = tokens[i];
+    if (item === '--') {
+      positional.push(...tokens.slice(i + 1));
+      break;
+    }
     if (item === '--live') {
       if (wantsLive) throw new Error(usage);
       wantsLive = true;
-    } else if (item === '--approval') {
+    } else if (command === 'review' && item === '--model') {
+      if (model !== undefined) throw new Error('请只指定一个审核模型。');
+      model = tokens[++i];
+      if (typeof model !== 'string' || model.length > 128 || !/^claude-[a-z0-9]+(?:-[a-z0-9]+)+$/.test(model)) {
+        throw new Error('请在 --model 后提供完整的 Claude 模型 ID。');
+      }
+    } else if (command === 'task' && item === '--approval') {
       const next = tokens[++i];
       if (!['none', 'handoff', 'finish'].includes(next)) throw new Error('审批模式须为 none、handoff 或 finish。');
       approvalMode = next;
-    } else if (item === '--revisions') {
+    } else if (command === 'task' && item === '--revisions') {
       const next = tokens[++i];
       if (!['0', '1', '2'].includes(next)) throw new Error('返工上限须为 0、1 或 2。');
       maxRevisions = Number(next);
-    } else if (item.startsWith('-') && item !== '-') {
-      throw new Error(usage);
+    } else if (item.startsWith('--')) {
+      throw new Error('未知的 ' + command + ' 选项 ' + item.split(/\s/, 1)[0].slice(0,64) + '。若这是正文，请在它之前加 --。');
     } else {
       positional.push(item);
     }
   }
-  return { wantsLive, approvalMode, maxRevisions, positional };
+  return { wantsLive, approvalMode, maxRevisions, positional, model };
 }
 
 export async function runDispatch(args, {
@@ -112,6 +123,27 @@ export async function runDispatch(args, {
     return { data: { agents, code } };
   }
 
+  if (command === 'review') {
+    const {wantsLive, positional, model} = parseTaskFlags(rest,'review');
+    const [reviewer, rawTitle, rawDraft] = positional;
+    if (positional.length !== 3 || reviewer !== 'claude' || !model) throw new Error(usage);
+    const title = rawTitle.trim();
+    const draft = rawDraft === '-' ? await readStdin(stdin,true) : rawDraft;
+    if (!title || title.length > 250) throw new Error('审核标题需为 1 至 250 个字符。');
+    if (!draft.trim() || draft.length > 8000) throw new Error('待审核原稿需为 1 至 8000 个字符。');
+    const seat = 'codex-chat';
+    const requestId = requestUuid('relay-direct-review-v1/', [seat,reviewer,model,title,draft]);
+    if (!wantsLive) {
+      const {agents} = await request('/api/agents');
+      const agent = agents.find(a => a.id === reviewer);
+      if (!agent?.available || !agent.roles?.includes('review') || agent.authStatus === 'logged_out') {
+        throw new Error('Claude 暂不可审阅，请在本机代理核对可用性及登录状态。');
+      }
+      return {data:{preview:true,selection:{seat,reviewer,model,title,draftLength:draft.length,requestId}}};
+    }
+    return {data:await request('/api/reviews', {seat,reviewer,model,title,draft,requestId,liveConsent:true})};
+  }
+
   if (command === 'task') {
     const { wantsLive, approvalMode, maxRevisions, positional } = parseTaskFlags(rest);
     if (positional.length < 4 || positional.length > 5) throw new Error(usage);
@@ -128,18 +160,18 @@ export async function runDispatch(args, {
       throw new Error('演示执行器与真实执行器不能混用。');
     }
     const mode = demo ? 'demo' : 'live';
-    const { agents } = await request('/api/agents');
-    for (const [id, role] of [[builder, 'build'], [reviewer, 'review']]) {
-      const found = agents.find(a => a.id === id);
-      if (!found?.available || (found.roles && !found.roles.includes(role))) {
-        throw new Error('执行器不可用或角色不符：' + id + '（' + (found?.detail || '未注册') + '）');
-      }
-    }
     const approval = approvalMode !== 'none';
     const approvalAt = approval ? approvalMode : 'finish';
-    const spec = { mode, builder, reviewer, title, brief, seat, approval, approvalAt, maxRevisions };
-    const requestId = taskRequestId(spec);
+    const requestId = requestUuid('relay-task-v1/', [seat, mode, builder, reviewer, approval, approvalAt, maxRevisions, title, brief]);
     if (!wantsLive) {
+      const { agents } = await request('/api/agents');
+      for (const [id, role] of [[builder, 'build'], [reviewer, 'review']]) {
+        const found = agents.find(a => a.id === id);
+        if (!found?.available || (found.roles && !found.roles.includes(role))) {
+          throw new Error('执行器不可用或角色不符：' + id + '（' + (found?.detail || '未注册') + '）');
+        }
+        if (mode === 'live' && found.authStatus === 'logged_out') throw new Error((found.label || id) + ' 待登录。登录后在「本机代理」重新检测。');
+      }
       return {
         data: {
           preview: true,
