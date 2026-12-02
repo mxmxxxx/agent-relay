@@ -2,6 +2,7 @@ import {realpath} from 'node:fs/promises';
 import path from 'node:path';
 import {inspectCard,projectNames,prepareWorktree,dispatchId} from './code-projects.mjs';
 import {reviewWorktree} from './review-worktree.mjs';
+import {loginInstruction} from './public/agent-login.mjs';
 
 const fail=(status,message)=>Object.assign(new Error(message),{status});
 export function modelMatchesBuilder(builder,model) {
@@ -37,11 +38,13 @@ export function codeService({dataDir,adapters,liveEnabled}) {
     if(!c.eligible) throw fail(409,'该任务未处于待派状态，或任务卡未指定受支持的异构构建与审阅角色。');
     const builder=c.builder || 'codex';
     const reviewer=c.reviewer || 'claude';
+    const builderAgent=adapters.agents.find(a=>a.id===builder);
+    const reviewerAgent=adapters.agents.find(a=>a.id===reviewer);
+    const loggedOut=[builderAgent,reviewerAgent].find(agent=>agent?.authStatus==='logged_out');
+    if(loggedOut) throw fail(409,loginInstruction(loggedOut)+'完成后到「本机代理」重新检测，再派工。');
     if(!(await models()).includes(model) || !modelMatchesBuilder(builder,model)) {
       throw fail(400,'模型未出现在本机目录中，或与任务卡构建引擎不匹配。');
     }
-    const builderAgent=adapters.agents.find(a=>a.id===builder);
-    const reviewerAgent=adapters.agents.find(a=>a.id===reviewer);
     const builderReady=builder==='antigravity' ? (builderAgent?.codeAvailable ?? builderAgent?.available) : builderAgent?.available;
     if(!builderReady || !reviewerAgent?.available || !adapters.codeBuild || !adapters.codeReview) {
       throw fail(503,'本机 '+builder+' 或 '+reviewer+' 适配器不可用。');

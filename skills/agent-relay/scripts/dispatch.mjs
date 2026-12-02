@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 
-const usage = `Agent Relay · 本机协作与代码派工
+const usage = `合符 HEFU · 本机协作与代码派工
   node dispatch.mjs agents
   node dispatch.mjs task <builder> <reviewer> <title> <brief|-> [seat] [--approval none|handoff|finish] [--revisions 0|1|2] [--live]
   node dispatch.mjs models
@@ -94,12 +94,12 @@ export async function runDispatch(args, {
         signal: AbortSignal.timeout(30000)
       });
     } catch (error) {
-      throw new Error('无法从本机 Agent Relay 取得响应（' + base + '）。' + (error.cause?.code || error.message));
+      throw new Error('无法从本机合符服务取得响应（' + base + '）。' + (error.cause?.code || error.message));
     }
     let data;
     try { data = await response.json(); }
-    catch { throw new Error('Agent Relay 返回了非 JSON 响应，HTTP ' + response.status + '。'); }
-    if (!response.ok) throw new Error('HTTP ' + response.status + ' · ' + (data.error || 'Agent Relay 请求失败。'));
+    catch { throw new Error('合符服务返回了非 JSON 响应，HTTP ' + response.status + '。'); }
+    if (!response.ok) throw new Error('HTTP ' + response.status + ' · ' + (data.error || '合符请求失败。'));
     return data;
   }
 

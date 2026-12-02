@@ -1,22 +1,22 @@
 ---
 name: agent-relay
-description: 在 Codex 对话中通过本机 Agent Relay 向 Codex、Claude Code 或 Antigravity 派工。适用于可在仪表盘追踪的跨代理复审、并行分工、等待指定任务和人工验收。
+description: 在 Codex 对话中通过本机的合符 HEFU 工作台向 Codex、Claude Code 或 Antigravity 派工。适用于可在仪表盘追踪的跨代理复审、并行分工、等待指定任务和人工验收。
 ---
 
-# Agent Relay 派工
+# 合符 HEFU 派工
 
-把用户选定的材料和验收要求整理成简报。Relay 只记录经它创建的任务。从当前聊天派工时，显式填写席位 `codex-chat`，让协作图能区分发起对话和承担起草的执行器。
+把用户选定的材料和验收要求整理成简报。合符只记录经它创建的任务。从当前聊天派工时，显式填写席位 `codex-chat`，让协作图能区分发起对话和承担起草的执行器。
 
 ## 选择流程
 
 - 方案或文本复审使用 `task`。每项任务由一个代理起草，另一个代理审阅该任务最新的稿件。用户要求原样审核现有回答时，说明当前缺少直接送审入口，取得同意后才改用起草流程。
 - 多项独立工作使用多个 `task`。每项有自己的标题、简报、代理组合和任务链接。需要先拿到上一项输出的工作应按依赖顺序执行。
-- 当前 Google 侧入口是 Antigravity（`antigravity`）。Relay 尚未接入独立 Gemini CLI。用户指定 Gemini CLI 时，说明这一点并确认是否接受 Antigravity。指定模型时也要核对所选任务和角色支持的模型。
+- 当前 Google 侧入口是 Antigravity（`antigravity`）。合符尚未接入独立 Gemini CLI。用户指定 Gemini CLI 时，说明这一点并确认是否接受 Antigravity。指定模型时也要核对所选任务和角色支持的模型。
 - 已登记项目中需要实现改动并审阅真实 Git 差异时，用 `models`、`inspect <项目> <卡号>`、`submit <项目> <卡号> <模型> codex-chat`。核对任务卡的角色和允许改动的路径。`submit` 使用独立 worktree，支持预览与 `--live`。人工验收参数仅适用于通用 `task`。
 
 ## 派工与并行
 
-使用本技能随附的 [dispatch.mjs](scripts/dispatch.mjs)，从任意项目目录均可运行。以下示例中的 `RELAY_CLI` 是该文件的绝对路径。需要本机已启动 Agent Relay 及 Node.js 22+，默认端口为 4317，其他端口用 `RELAY_PORT` 指定。
+使用本技能随附的 [dispatch.mjs](scripts/dispatch.mjs)，从任意项目目录均可运行。以下示例中的 `RELAY_CLI` 是该文件的绝对路径。需要本机已安装 Node.js 22+ 并启动合符服务，默认端口为 4317，其他端口用 `RELAY_PORT` 指定。
 
 先用 `node "$RELAY_CLI" agents` 核对所选代理的 ID、角色、可用性及已知登录状态。选取两个不同且能承担相应角色的代理。多行简报用第四个位置参数 `-` 从标准输入传入，上限为 8,000 个字符。向 CLI 传原文或本地文件时保留换行，按数据传递，避免 shell 展开。
 

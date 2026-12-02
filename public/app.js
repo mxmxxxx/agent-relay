@@ -1,3 +1,5 @@
+import {createLocalAgents} from "./local-agents.mjs";
+import {loginInstruction} from "./agent-login.mjs";
 import {createAgentMap} from "./agent-map.mjs";
 import {renderHandoffLog} from "./handoff-log.mjs";
 
@@ -15,7 +17,7 @@ const eventNames = {
   approval_requested: "请求本地审批", review_revise: "复审要求修改", review_passed: "复审通过",
   handoff_approved: "已批准交接"
 };
-const titles = {jobs: "任务工作台", collaboration: "协作视图", approvals: "待审批", mail: "本地信箱", usage: "Agent 用量"};
+const titles = {jobs: "任务工作台", collaboration: "协作视图", approvals: "待审批", mail: "本地信箱", usage: "Agent 用量", agents: "本机代理"};
 const demoAgents = [
   {id: "demo-builder", label: "演示编写代理", roles: ["build"]},
   {id: "demo-reviewer", label: "演示复审代理", roles: ["review"]}
@@ -290,7 +292,7 @@ function renderRoom() {
   $("manage-task").hidden = !job;
   const heading = job?.title || (ready ? "找不到这项任务" : "正在读取任务");
   put($("page-title"), heading);
-  document.title = heading + " · Agent Relay";
+  document.title = heading + " · 合符 HEFU";
   if (!job) {
     put($("room-message"), ready ? "当前工作区没有这项任务。可返回协作任务列表重新选择。" : "正在读取本机交接记录…");
     return;
@@ -325,7 +327,7 @@ function updateEvent(el, ev) {
   put(head.children[1], timeText(ev.at));
   head.children[1].title = ev.at || "";
   const participants = [ev.from, ev.to].filter(Boolean);
-  put(route, participants.map(id => id === "human" ? "本机用户" : id === "system" ? "Agent Relay" : agentName(id)).join(" → "));
+  put(route, participants.map(id => id === "human" ? "本机用户" : id === "system" ? "合符 HEFU" : agentName(id)).join(" → "));
   route.title = participants.join(" → ");
   route.hidden = !route.textContent;
   const text = display(ev.text);
@@ -405,7 +407,7 @@ function renderJobs() {
   $("recovery").hidden = !["failed", "interrupted"].includes(job.status);
   const actor = state.agents.find(a => a.id === (job.nextStage === "review" ? job.reviewer : job.builder));
   const missingLogin = actor?.authStatus === "logged_out";
-  put($("recovery-title"), missingLogin ? "Claude Code 待登录 · 在调度层目录运行 node claude-login.mjs" : labels[job.status] || "");
+  put($("recovery-title"), missingLogin ? loginInstruction(actor) : labels[job.status] || "");
   put($("retry"), job.nextStage === "review" ? "重试审阅" : "重试起草");
   for (const id of ["approve", "reject", "retry"]) $(id).disabled = decisionPending.has(selected);
   const events = Array.isArray(job.events) ? job.events : [];
@@ -451,6 +453,19 @@ function renderMail() {
     put(el.children[2], display(d.detail) || d.id);
   });
 }
+const localAgents = createLocalAgents($("agents-workspace"), {
+  paintAvatar,
+  openTask: id => gotoPage("collaboration", true, String(id)),
+  refresh: async () => {
+    const detection = await post("/api/agents/refresh", {});
+    if (!ready) await readState();
+    if (ready && (!state.agentsCheckedAt || detection.agentsCheckedAt >= state.agentsCheckedAt)) {
+      state = {...state, ...detection};
+      render();
+    }
+  }
+});
+
 function render() {
   const pending = state.jobs.filter(j => j.status === "awaiting_approval").length;
   const counts = {all: state.jobs.length, running: state.jobs.filter(j => running.has(j.status)).length, pending, done: state.jobs.filter(j => j.status === "completed").length};
@@ -460,24 +475,9 @@ function render() {
   document.querySelectorAll("nav [data-page]").forEach(el => {
     if (page === el.dataset.page) el.setAttribute("aria-current", "page"); else el.removeAttribute("aria-current");
   });
-  keyed($("agent-list"), state.agents, a => a.id, () => {
-    const li = node("li"); li.append(node("i"), node("span")); return li;
-  }, (el,a) => {
-    el.className = a.available || a.contactVerifiedAt ? "available" : "offline";
-    const pendingLogin = a.authStatus === "logged_out";
-    put(el.children[1], (a.label || a.id) + (a.contactVerifiedAt ? " · 回执已验证" : a.id==="grokbot" ? " · 待验证" : pendingLogin ? " · 待登录" : a.available ? "" : " · 不可用"));
-    el.title = display(a.detail);
-  });
-  keyed($("mobile-agent-list"), state.agents, a => a.id, () => {
-    const li = node("li"); li.append(node("strong"),node("small")); return li;
-  },(li,a) => {
-    const pendingLogin = a.authStatus === "logged_out";
-    put(li.children[0], agentName(a.id) + (a.contactVerifiedAt ? " · 回执已验证" : a.id==="grokbot" ? " · 待验证" : pendingLogin ? " · 待登录" : a.available ? " · 可用" : " · 不可用"));
-    put(li.children[1], display(a.detail));
-  });
   if (!roomId) {
     put($("page-title"), titles[page]);
-    document.title = titles[page] + " · Agent Relay";
+    document.title = titles[page] + " · 合符 HEFU";
   }
   const welcome = page === "jobs" && ready && state.jobs.length === 0;
   $("welcome-panel").hidden = !welcome;
@@ -490,8 +490,10 @@ function render() {
     $("manage-task").hidden = true;
     $("room-meta").hidden = true;
   }
+  $("agents-workspace").hidden = page !== "agents";
+  if (page === "agents") localAgents.update(state, ready);
   $("usage-workspace").hidden = page !== "usage";
-  $("demo").parentElement.hidden = page === "usage" || welcome || !!roomId;
+  $("demo").parentElement.hidden = page === "usage" || page === "agents" || welcome || !!roomId;
   $("demo").hidden = page === "collaboration" && state.jobs.length === 0;
   $("mail-workspace").hidden = page !== "mail";
   if (page === "mail") renderMail();
@@ -563,8 +565,8 @@ function updateOptions(force) {
   }
   const reviewer = fields.reviewer;
   const builder = fields.builder.value;
-  const loggedOut = agents.find(agent => agent.authStatus === "logged_out");
-  for (const option of reviewer.options) option.disabled = option.value === builder || option.value === loggedOut?.id;
+  const loggedOut = agents.filter(agent => agent.authStatus === "logged_out");
+  for (const option of reviewer.options) option.disabled = option.value === builder || loggedOut.some(agent => agent.id === option.value);
   if (reviewer.value === builder) reviewer.value = [...reviewer.options].find(o => !o.disabled)?.value || "";
   // Older local servers only expose this switch through the built-in reviewer's availability.
   const liveEnabled = state.liveEnabled ?? state.agents.find(agent => agent.id === "local-check")?.available;
@@ -575,7 +577,7 @@ function updateOptions(force) {
   let hint;
   if (unavailable) hint = "当前实例已关闭真实调用。请在服务终端按 Ctrl+C，保留原端口和数据目录，去掉 --demo-only 后重启。若设置了 RELAY_LIVE=0，请先取消该设置。";
   else if (!ready) hint = "正在读取本机代理状态…";
-  else if (loggedOut) hint = "Claude Code 待登录。在项目目录运行 node claude-login.mjs，完成后重启 Relay 重新检测。" + (valid ? "当前组合可以运行。" : "");
+  else if (loggedOut.length) hint = loggedOut.map(loginInstruction).join(" ") + "完成后到「本机代理」点「重新检测」。" + (valid ? "当前组合可以运行。" : "");
   else if (valid) hint = "提交前会请你确认接收任务的代理及账户用量。";
   else hint = "当前没有可用的编写与复审组合。你可以先运行本地演示，或接入本机 CLI。";
   put($("agent-hint"), hint);

@@ -1,4 +1,4 @@
 interface:
-  display_name: "Agent Relay 派工"
+  display_name: "合符 HEFU 派工"
   short_description: "从当前对话并行派工给本机代理，跟踪交接、复审意见和人工验收"
   default_prompt: "用 $agent-relay 把当前工作拆成两项独立任务，先预览代理分工，最终由我验收。"

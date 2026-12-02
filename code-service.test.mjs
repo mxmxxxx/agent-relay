@@ -113,6 +113,14 @@ test('HTTP code dispatch gates a ready card, reuses its thread, and resumes revi
   }
   assert.deepEqual((await request('/api/state')).data.jobs,[]);
   assert.equal(builds.length,0);
+  for (const agent of adapters.agents) {
+    agent.authStatus='logged_out';
+    const blocked=await post(spec);
+    assert.equal(blocked.status,409);
+    assert.match(blocked.data.error,agent.id==='codex' ? /codex login/ : /claude-login/);
+    agent.authStatus='logged_in';
+  }
+  assert.deepEqual((await request('/api/state')).data.jobs,[]);
 
   const submissions = await Promise.all([post(spec), post(spec), post(spec)]);
   for (const result of submissions) assert.equal(result.status,201,JSON.stringify(result.data));
@@ -150,6 +158,7 @@ test('HTTP code dispatch gates a ready card, reuses its thread, and resumes revi
   assert.equal(reviews.length,2);
   assert.equal(reviews[0].fingerprint,reviews[1].fingerprint);
   assert.ok(done.events.some(e=>e.type==='review_passed' && e.from==='claude' && e.text===receipt));
+  adapters.agents[0].authStatus='logged_out';
   assert.equal((await post(spec)).data.job.status,'completed');
   assert.deepEqual((await request('/api/state')).data.jobs.map(j=>j.id),[jobId]);
 });

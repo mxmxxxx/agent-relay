@@ -1,6 +1,6 @@
 # Third-party notices
 
-Agent Relay displays the following application icons to identify integrations in the dashboard. The PNGs were exported from the corresponding macOS applications.
+HEFU (合符) displays the following application icons to identify integrations in the dashboard. The PNGs were exported from the corresponding macOS applications.
 
 | Application | Bundled icon |
 | --- | --- |

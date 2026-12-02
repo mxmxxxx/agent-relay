@@ -43,7 +43,7 @@ function claimDirectory(dir) {
         }
         if (error.code !== 'EPERM') throw error;
       }
-      throw problem(409, 'Another relay already owns this data directory.');
+      throw problem(409, 'Another HEFU instance already owns this data directory.');
     }
     return release;
   } catch (error) {
@@ -105,7 +105,7 @@ export function createEngine({ dataDir, runStep, onChange = () => {} }) {
     snapshot(directory, job);
     jobs.set(job.id, job);
     try { onChange(structuredClone(job)); }
-    catch (error) { process.emitWarning(`Relay notification failed: ${error.message}`); }
+    catch (error) { process.emitWarning(`HEFU notification failed: ${error.message}`); }
     return structuredClone(job);
   }
 
@@ -138,7 +138,7 @@ export function createEngine({ dataDir, runStep, onChange = () => {} }) {
   }
 
   function ensureOpen() {
-    if (closed) throw problem(503, 'The relay is closed.');
+    if (closed) throw problem(503, 'The HEFU instance is closed.');
   }
 
   async function run(id, controller) {
@@ -218,7 +218,7 @@ export function createEngine({ dataDir, runStep, onChange = () => {} }) {
         if (closed || active.size >= MAX_ACTIVE) break;
         const controller = new AbortController();
         active.set(job.id, controller);
-        run(job.id, controller).catch(error => process.emitWarning(`Relay storage failure: ${error.message}`));
+        run(job.id, controller).catch(error => process.emitWarning(`HEFU storage failure: ${error.message}`));
       }
     });
   }

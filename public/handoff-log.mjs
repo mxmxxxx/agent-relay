@@ -51,7 +51,7 @@ export function handoffHistory(job, selectedAgent = null, includeStatus = true) 
 
 function actorLabel(id, agentName) {
   if (id === "human") return "本机用户";
-  if (id === "system") return "Agent Relay";
+  if (id === "system") return "合符 HEFU";
   return agentName?.(id) || String(id);
 }
 

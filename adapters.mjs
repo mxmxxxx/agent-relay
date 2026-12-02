@@ -5,6 +5,7 @@ import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {listCodexModels,runDesktopCodex,worktreePath} from './desktop-codex.mjs';
+import {loginInstruction} from './public/agent-login.mjs';
 
 const worker = fileURLToPath(new URL('./demo-worker.mjs', import.meta.url));
 const isWindows = process.platform === 'win32';
@@ -106,7 +107,7 @@ function childEnvironment(executable, vendor) {
   return env;
 }
 
-function call(executable, args, input, { cwd, signal, vendor, timeout = 100_000, exitCodes = [0], maxOutput = MAX_OUTPUT, includeStderr = false }) {
+function call(executable, args, input, { cwd, signal, vendor, timeout = 100_000, exitCodes = [0], maxOutput = MAX_OUTPUT, includeStderr = false, withExitCode = false }) {
   if (signal?.aborted) return Promise.reject(new Error('本步骤已取消。'));
   return new Promise((resolve, reject) => {
     const child = spawn(executable, args, {
@@ -138,12 +139,13 @@ function call(executable, args, input, { cwd, signal, vendor, timeout = 100_000,
       if (retain) chunks.push(chunk);
     }
     child.stdout.on('data', chunk => collect(chunk, true));
-    child.stderr.on('data', chunk => collect(chunk, includeStderr)); // CLI diagnostics may contain credentials unless probing --help.
+    child.stderr.on('data', chunk => collect(chunk, includeStderr)); // Status probes consume diagnostics locally and retain only the recognized state.
     child.stdin.on('error', () => {}); // Failed launches and early exits are handled by error/close.
     child.on('error', () => finish(new Error('无法启动已配置的本机执行器。')));
     child.on('close', code => {
       if (!exitCodes.includes(code)) return finish(new Error('执行器未能完成，检查本机 CLI 登录、额度和网络后重试。'));
-      finish(null, Buffer.concat(chunks).toString('utf8').trim());
+      const text = Buffer.concat(chunks).toString('utf8').trim();
+      finish(null, withExitCode ? {code,text} : text);
     });
     child.stdin.end(input, 'utf8');
   });
@@ -162,6 +164,26 @@ export function parseClaudeAuthStatus(output) {
     if (loggedIn === false) return 'logged_out';
   } catch {}
   return 'unknown';
+}
+
+export function parseCodexAuthStatus(code, text, hasEnvironmentKey = false) {
+  const lines = text.split(/\r?\n/).map(line => line.trim());
+  if (code === 0 && lines.some(line => /^Logged in (?:using|with) (?:ChatGPT\b|(?:an? )?(?:OpenAI )?API key\b)/i.test(line))) return 'logged_in';
+  // codex exec can use CODEX_API_KEY without a stored interactive login.
+  if (code === 1 && !hasEnvironmentKey && lines.some(line => /^Not logged in\.?$/i.test(line))) return 'logged_out';
+  return 'unknown';
+}
+
+async function codexAuthStatus(executable, signal) {
+  try {
+    const {code,text} = await inScratch(cwd => call(executable, ['login','status'], '', {
+      cwd,signal,vendor:'codex',timeout:8000,exitCodes:[0,1],includeStderr:true,withExitCode:true,maxOutput:16000
+    }));
+    return parseCodexAuthStatus(code,text,Boolean(process.env.CODEX_API_KEY));
+  } catch {
+    if (signal?.aborted) throw new Error('本步骤已取消。');
+    return 'unknown';
+  }
 }
 
 async function claudeAuthStatus(executable, signal) {
@@ -391,7 +413,9 @@ export async function createAdapters({ workspace, liveEnabled = false, executabl
     } catch {}
   }
   let codexFeatures = null;
+  let codexAuth = 'unknown';
   if (found.codex) {
+    const auth = codexAuthStatus(found.codex);
     try {
       const [help, list] = await inScratch(cwd => Promise.all([
         call(found.codex, ['exec', '--help'], '', { cwd, timeout: 8_000 }),
@@ -401,6 +425,7 @@ export async function createAdapters({ workspace, liveEnabled = false, executabl
       if (['--sandbox','read-only','--ephemeral','--skip-git-repo-check','--ignore-user-config','--disable'].every(flag => help.includes(flag))
           && flags.has('shell_tool') && flags.has('unified_exec')) codexFeatures = flags;
     } catch {}
+    codexAuth = await auth;
   }
   if (found.claude) {
     try {
@@ -420,21 +445,26 @@ export async function createAdapters({ workspace, liveEnabled = false, executabl
   const agents = [
     { id: 'demo-builder', label: '本地演示 · 起草', roles: ['build'], available: true, detail: '本机模板进程，根据简报生成 HTML 验收清单。' },
     { id: 'demo-reviewer', label: '本地演示 · 审阅', roles: ['review'], available: true, detail: '本机规则进程，检查验收示例并退回一次。' },
-    { id: 'codex', label: labels.codex, roles: ['build','review'], available: Boolean(liveEnabled && codexFeatures),
-      detail: !found.codex ? '未发现受信 Codex CLI。' : !codexFeatures ? '已发现 CLI，此版本未通过只读执行参数检查。'
+    { id: 'codex', label: labels.codex, roles: ['build','review'], installed: Boolean(found.codex), compatible: Boolean(codexFeatures), available: Boolean(liveEnabled && codexFeatures),
+      authStatus:codexAuth, detail: !found.codex ? '未发现受信 Codex CLI。' : !codexFeatures ? '已发现 CLI，此版本未通过只读执行参数检查。'
         : !liveEnabled ? '本机 CLI 支持只读沙箱，服务尚未开启真实执行。'
-        : '独立空目录、原厂只读沙箱。禁用 shell、命令执行与网页搜索；仍可能按原厂策略进行只读操作。使用本机 Codex 凭据与额度，登录、余额未验证。' },
-    { id: 'claude', label: labels.claude, roles: ['build','review'], available: Boolean(liveEnabled && supportsClaude),
+        : '独立空目录、原厂只读沙箱。禁用 shell、命令执行与网页搜索；仍可能按原厂策略进行只读操作。使用本机 Codex 凭据与额度。' },
+    { id: 'claude', label: labels.claude, roles: ['build','review'], installed: Boolean(found.claude), compatible: supportsClaude, available: Boolean(liveEnabled && supportsClaude),
       authStatus:claudeAuth, detail:claudeDetail(claudeAuth) },
     { id: 'local-check', label: '本机结构检查', roles: ['review'], available: Boolean(liveEnabled),
       detail: '本机规则核对正文长度与代码围栏，仅检查文本结构。' },
-    { id: 'antigravity', label: labels.antigravity, roles: ['build','review'], available: Boolean(liveEnabled && agyCapability),
-      codeAvailable: Boolean(liveEnabled && agyCodeCapability),
+    { id: 'antigravity', label: labels.antigravity, roles: ['build','review'], installed: Boolean(found.antigravity), compatible: Boolean(agyCapability), available: Boolean(liveEnabled && agyCapability),
+      authStatus:'unknown', codeAvailable: Boolean(liveEnabled && agyCodeCapability),
       detail: !found.antigravity ? '未发现独立的 agy CLI。' : !agyCapability ? '已发现 agy，其帮助未确认计划模式、沙箱及 JSON 接口。'
         : !liveEnabled ? '本机 agy 支持计划模式，服务尚未开启真实执行。'
         : '独立空目录计划模式或受控沙箱 worktree 构建。使用本机 agy 账号与额度，登录状态未验证。' },
     { id: 'grokbot', label: 'Grok Bot', roles: [], available: false, detail: '通过本机 dispatch.mjs 向 Antigravity、Claude 或 Codex 派发任务；信箱 webhook 可唤醒 Bot' }
   ];
+  async function checkCodexBeforeStep(signal) {
+    const agent = agents.find(item => item.id === 'codex');
+    agent.authStatus = await codexAuthStatus(found.codex,signal);
+    if (agent.authStatus === 'logged_out') throw new Error(loginInstruction(agent));
+  }
   async function runStep({ job, stage, signal }) {
     if (signal?.aborted) throw new Error('本步骤已取消。');
     if (!['build','review'].includes(stage) || !['demo','live'].includes(job?.mode)) throw new Error('执行模式或阶段无效。');
@@ -449,7 +479,10 @@ export async function createAdapters({ workspace, liveEnabled = false, executabl
       return stage === 'build' ? { text: output } : reviewResponse(output);
     }
     if (id === 'local-check') return structureReview(input);
-    if (id === 'codex') return codexStep(found.codex, codexFeatures, input, stage, signal);
+    if (id === 'codex') {
+      await checkCodexBeforeStep(signal);
+      return codexStep(found.codex, codexFeatures, input, stage, signal);
+    }
     if (id === 'claude') {
       await checkClaudeBeforeStep(stage, () => claudeAuthStatus(found.claude, signal), auth => {
         selected.authStatus = auth;
@@ -477,7 +510,10 @@ export async function createAdapters({ workspace, liveEnabled = false, executabl
       return claudeStep(found.claude, payload, 'review', signal);
     }
     if (reviewerId === 'antigravity') return antigravityStep(found.antigravity, agyCapability, payload, 'review', signal);
-    if (reviewerId === 'codex') return codexStep(found.codex, codexFeatures, payload, 'review', signal);
+    if (reviewerId === 'codex') {
+      await checkCodexBeforeStep(signal);
+      return codexStep(found.codex, codexFeatures, payload, 'review', signal);
+    }
     throw new Error('不支持该代码审阅执行器。');
   }
   return {
@@ -501,7 +537,7 @@ export async function createAdapters({ workspace, liveEnabled = false, executabl
         return runAntigravityWorktree({ ...options, executable: found.antigravity, capability: agyCodeCapability });
       }
       if (!liveEnabled || !found.codex) throw new Error('Codex 代码执行不可用。');
-      return runDesktopCodex({ ...options, executable: found.codex });
+      return checkCodexBeforeStep(options.signal).then(()=>runDesktopCodex({ ...options, executable: found.codex }));
     }
   };
 }

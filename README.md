@@ -1,6 +1,8 @@
-# Agent Relay
+# <img src="public/brand/hefu-mark.svg" width="40" height="40" alt=""> 合符 HEFU
 
-把简报交给一个 agent 起草，再让另一个 agent 审阅。Agent Relay 在你的电脑上记录每次交接。打开协作视图，就能看到每项任务由谁负责、交给了谁、现在是否轮到你验收。
+合符是一个在本机运行的多代理协作工作台。把简报交给一个代理起草，再让另一个代理复审。工作台会留下草稿、修改意见和审批记录，你可以沿着协作图看清每次交接。
+
+“合符”取自《孟子·离娄下》的“若合符节”。[查看原文](https://ctext.org/mengzi/li-lou-ii/ens)
 
 ![演示任务的协作详情。左边的圆形代理节点显示交接和退修方向，右边列出草稿与实际复审意见。](docs/images/collaboration.png)
 
@@ -14,15 +16,15 @@ cd agent-relay
 npm start
 ```
 
-也可以从 GitHub 下载 ZIP，解压后在项目目录运行 `node server.mjs`。Windows 用户可双击 `start.cmd`。终端保持运行，打开[本机工作台](http://127.0.0.1:4317/)。
+也可以从 GitHub 下载 ZIP，解压后在项目目录运行 `node server.mjs`。Windows 用户可双击 `start.cmd`。终端保持运行后，可打开[合符首页](http://127.0.0.1:4317/)，也可以直接进入[任务工作台](http://127.0.0.1:4317/workbench#jobs)。
 
 1. 在工作台点「运行演示」。两个本机执行器会为登录功能编写验收清单、退回一次并修订。全程无需模型账号，也不消耗额度。
-2. 打开[协作视图](http://127.0.0.1:4317/#collaboration)，点进「验收清单接力演示」。圆形节点表示参与者，箭头标出交接和退修方向。点一个节点即可只读它发出或收到的内容，点「全部记录」恢复。勾选「显示调度事件」还可查看启动、审批等记录。这一页的地址可以收藏，稍后在同一个本机工作区打开。
+2. 打开[协作视图](http://127.0.0.1:4317/workbench#collaboration)，点进「验收清单接力演示」。圆形节点表示参与者，箭头标出交接和退修方向。点一个节点即可只读它发出或收到的内容，点「全部记录」恢复。勾选「显示调度事件」还可查看启动、审批等记录。这一页的地址可以收藏，稍后在同一个本机工作区打开。
 3. 任务进入「待本地验收」后，点「前往工作台审批」再「批准验收」。工作台会把这项任务标为「已完成」，刷新页面仍可查看记录。
 
 ## 从 Codex 对话派工
 
-[Agent Relay 技能](skills/agent-relay/SKILL.md)可以从其他项目的 Codex 对话调用本机工作台。服务启动后，将整个 `skills/agent-relay` 目录安装到个人技能目录。在 macOS 或 Linux 上，也可以从仓库根目录链接它，以便随仓库更新。
+[合符派工技能](skills/agent-relay/SKILL.md)可以从其他项目的 Codex 对话调用本机工作台。服务启动后，将整个 `skills/agent-relay` 目录安装到个人技能目录。在 macOS 或 Linux 上，也可以从仓库根目录链接它，以便随仓库更新。
 
 ```sh
 mkdir -p "$HOME/.agents/skills"
@@ -33,17 +35,19 @@ ln -s "$PWD/skills/agent-relay" "$HOME/.agents/skills/agent-relay"
 
 > $agent-relay 把接口方案交给 Codex 起草、Claude 复审，同时让 Antigravity 起草验收用例、Codex 复审。先给我预览，两项都由我最终批准。
 
-确认执行后，每项任务都有独立的协作视图链接。一个 Relay 实例最多同时执行两项任务，每项任务内部依次起草、复审。
+确认执行后，每项任务都有独立的协作视图链接。一个合符实例最多同时执行两项任务，每项任务内部依次起草、复审。
 
 ## 接入你自己的 agent
 
-在同一台电脑安装并登录需要的 CLI，然后用 `npm start` 启动 Relay。如果服务已经启动后才安装 CLI，或先前使用了 `--demo-only`，可按 Ctrl+C 停止后重新启动。另开终端，在 Relay 目录查看本机执行器和可用状态。
+安装并登录所需的 CLI 后，打开[本机代理](http://127.0.0.1:4317/workbench#agents)，点「重新检测」。这里会显示本次检测到的 CLI、可读取的登录状态、Grok Bot 最近一次派工回执，以及正在编写或复审的任务。点任务名称可进入该次协作。仅在切换启动模式时需要重启，例如从 `--demo-only` 切换到真实调用。
+
+也可以在项目目录运行下面的命令查看最近一次检测结果。
 
 ```sh
 node dispatch.mjs agents
 ```
 
-| 想让谁参与 | 在 Relay 中可以做什么 |
+| 想让谁参与 | 在合符中可以做什么 |
 | --- | --- |
 | Codex CLI、Antigravity CLI（`agy`） | 起草或审阅文本，也可按任务卡在独立 Git worktree 中实现改动或审阅差异。 |
 | Claude Code（`claude`） | 起草文本、审阅草稿或代码差异。 |
@@ -56,19 +60,19 @@ node dispatch.mjs agents
 
 ## 查看账号用量
 
-在[用量页](http://127.0.0.1:4317/#usage)点开软件卡片查看明细。ChatGPT 卡显示本机 Codex 记录中的额度窗口，Claude Code 卡可显示本机 token 用量，Grok Bot 卡可显示已同步的用户消息数，Antigravity 卡统计近期活跃的会话。macOS 上，Claude 和 Grok Bot 还能读取桌面应用最近采样账号的剩余额度。重置时间取决于来源提供的时间戳。Cue 和 Muse 当前仅有卡片，尚无可读的用量指标。
+在[用量页](http://127.0.0.1:4317/workbench#usage)点开软件卡片查看明细。ChatGPT 卡显示本机 Codex 记录中的额度窗口，Claude Code 卡可显示本机 token 用量，Grok Bot 卡可显示已同步的用户消息数，Antigravity 卡统计近期活跃的会话。macOS 上，Claude 和 Grok Bot 还能读取桌面应用最近采样账号的剩余额度。重置时间取决于来源提供的时间戳。Cue 和 Muse 当前仅有卡片，尚无可读的用量指标。
 
 ## 本机运行与排查
 
 | 遇到的情况 | 操作 |
 | --- | --- |
 | 只想体验演示 | 运行 `npm start -- --demo-only`。此模式仅执行本地演示，并关闭对外 webhook。 |
-| 默认端口已占用，或需要并行开一个工作区 | 运行 `node server.mjs --port 4320 --data-dir ./my-data`，然后打开[新工作区](http://127.0.0.1:4320/)。CLI 派工时在该终端将 `RELAY_PORT` 也设为 `4320`。 |
+| 默认端口已占用，或需要并行开一个工作区 | 运行 `node server.mjs --port 4320 --data-dir ./my-data`，然后打开[新工作区](http://127.0.0.1:4320/workbench#jobs)。CLI 派工时在该终端将 `RELAY_PORT` 也设为 `4320`。 |
 | 已安装的 CLI 在列表中不可用 | 查看「代理状态」给出的原因。若无法定位可执行文件，启动前设置 `RELAY_CODEX_PATH`、`RELAY_CLAUDE_PATH` 或 `RELAY_ANTIGRAVITY_PATH` 为对应原生 CLI 的绝对路径。Antigravity 需要独立的 `agy` 命令。 |
-| Claude 提示待登录 | 在 Relay 目录执行 `node claude-login.mjs`。用 `node claude-login.mjs --status` 核对后，在原任务重试审阅，沿用已有草稿。 |
+| Claude 提示待登录 | 在项目目录执行 `node claude-login.mjs`。用 `node claude-login.mjs --status` 核对后，到「本机代理」点「重新检测」，再从原任务重试审阅，沿用已有草稿。 |
 | 想停机或换设备 | 在服务终端按 Ctrl+C。同一目录重启会恢复任务记录和待审批项。进行中的任务会标为中断，可以从未完成阶段手动重试。 |
 
-Relay 仅监听 `127.0.0.1`，默认把任务和回执保存在项目的 `data/`。每个数据目录同一时间只能运行一个实例。其他 Windows、macOS 或 Linux 设备可以各自启动本地工作区，分别登录所需的 CLI。多个实例观察同一共享信箱时，只在一个实例启用 Grok webhook，可避免重复投递。
+合符仅监听 `127.0.0.1`，默认把任务和回执保存在项目的 `data/`。每个数据目录同一时间只能运行一个实例。其他 Windows、macOS 或 Linux 设备可以各自启动本地工作区，分别登录所需的 CLI。多个实例观察同一共享信箱时，只在一个实例启用 Grok webhook，可避免重复投递。
 
 一个实例最多同时执行两项任务。工作台创建的通用任务默认最多返工两次，CLI 的 `dispatch.mjs task` 默认最多返工一次。需要将一次执行限制为一轮起草和审阅时，可通过 API 设置 `maxRevisions: 0` 或在 CLI 指定 `--revisions 0`。若中断前的外部调用可能已经完成，可先核对供应商记录再重试。第三方提权、付款或账号确认仍在对应应用处理。代码任务保留独立工作分支，后续提交、合并和发布沿用项目流程。
 
@@ -94,6 +98,7 @@ Relay 仅监听 `127.0.0.1`，默认把任务和回执保存在项目的 `data/`
 | 接口 | 用途 |
 | --- | --- |
 | `GET /api/agents` | 返回本机执行器可用状态（不含历史任务与信件），供 `dispatch.mjs` 最小权限探测。 |
+| `POST /api/agents/refresh` | 重新探测 CLI 和可读取的登录状态，返回代理清单与检测时间，并通知工作台。 |
 | `GET /api/jobs/<id>` | 按任务 ID 查询单个通用任务或代码任务状态。 |
 | `POST /api/jobs` | 提交 title、brief、mode、builder、reviewer、approval。可选 seat、approvalAt、maxRevisions、UUID 格式的 requestId。创建真实任务需显式 liveConsent。 |
 | `POST /api/jobs/<id>/decision` | 用 approve 或 reject 处理一个待决节点。 |
@@ -111,4 +116,6 @@ npm test
 
 测试使用临时工作目录和本地执行器，覆盖任务持久化、重试、信箱、审批、代码任务和 HTTP/SSE。提交 issue 时请附上 Node.js 版本、操作系统和用演示任务可复现的步骤。提交界面改动时可附上演示截图。
 
-仪表盘使用的软件图标及其来源见[第三方素材说明](THIRD_PARTY_NOTICES.md)。
+## 许可证
+
+项目代码（包括配套的 Codex 技能）采用 [Apache License 2.0](LICENSE)。仪表盘使用的软件图标归各自权利人所有，来源见[第三方素材说明](THIRD_PARTY_NOTICES.md)。

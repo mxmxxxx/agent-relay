@@ -94,7 +94,7 @@ async function connectNative(executable, signal) {
     signal?.addEventListener('abort', abort, { once: true });
     try {
       await rpc.request('initialize', {
-        clientInfo: { name: 'agent_relay', title: 'Agent Relay', version: '1.0' },
+        clientInfo: { name: 'agent_relay', title: '合符 HEFU', version: '1.0' },
         capabilities: {},
       }, transport === 'proxy' ? 3500 : 15000);
       rpc.notify('initialized');

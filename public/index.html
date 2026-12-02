@@ -4,28 +4,29 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#322445">
-  <title>Agent Relay · 接力工作台</title>
-  <link rel="icon" href="data:,">
+  <title>合符 HEFU · 工作台</title>
+  <link rel="icon" href="/brand/hefu-mark.svg">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/agent-map.css">
+  <link rel="stylesheet" href="/local-agents.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
   <a href="#workspace" class="skip">跳到工作区</a>
   <div class="shell">
     <aside class="rail">
-      <div class="brand"><span class="brandmark" aria-hidden="true"><i></i><i></i></span><strong>Agent Relay</strong></div>
+      <a class="brand" href="/" aria-label="合符 HEFU 首页"><img src="/brand/hefu-mark-light.svg" alt="" width="37" height="37"><strong>合符</strong><span lang="en">HEFU</span></a>
       <nav aria-label="工作区导航">
         <button type="button" data-page="jobs" aria-current="page">工作台</button>
         <button type="button" data-page="collaboration">协作视图</button>
         <button type="button" data-page="approvals">审批<span class="nav-count" id="pending-count" hidden>0</span></button>
         <button type="button" data-page="mail">信箱</button>
         <button type="button" data-page="usage">用量</button>
+        <button type="button" data-page="agents">本机代理</button>
       </nav>
-      <details class="agents"><summary>代理状态</summary><ul id="agent-list"></ul></details>
     </aside>
     <main id="workspace" tabindex="-1">
-      <div class="topbar"><span><span class="local-mark" aria-hidden="true"></span>本地工作区</span><details id="mobile-agents"><summary>代理状态</summary><ul id="mobile-agent-list"></ul></details><span id="connection" data-kind="waiting" role="status"><i></i>正在连接</span></div>
+      <div class="topbar"><span><span class="local-mark" aria-hidden="true"></span>本地工作区</span><span id="connection" data-kind="waiting" role="status"><i></i>正在连接</span></div>
       <div class="surface">
         <header class="page-head"><div class="page-heading">
           <a href="#collaboration" id="back-to-collaboration" class="room-back" hidden><span aria-hidden="true">←</span> 协作任务</a>
@@ -55,6 +56,7 @@
           <div><span>全部任务</span><b data-stat="all">—</b></div><div><span>执行中</span><b data-stat="running">—</b></div>
           <div><span>待本地审批</span><b data-stat="pending">—</b></div><div><span>已完成</span><b data-stat="done">—</b></div>
         </div>
+        <section id="agents-workspace" aria-labelledby="page-title" hidden></section>
         <section id="usage-workspace" hidden>
           <div class="usage-head"><p id="usage-status" role="status"></p><button class="btn" id="refresh-usage" type="button">刷新</button></div>
           <div class="account-deck" id="usage-grid" aria-label="选择软件"></div>
@@ -105,7 +107,7 @@
                   <div><dt>构建模型</dt><dd id="work-model"></dd></div><div><dt>派工席位</dt><dd id="work-seat"></dd></div>
                   <div class="wide"><dt>工作分支</dt><dd id="work-branch"></dd></div>
                   <div class="wide"><dt>工作目录</dt><dd id="work-worktree"></dd></div>
-                  <div class="wide"><dt>Relay 任务编号</dt><dd id="work-id"></dd></div>
+                  <div class="wide"><dt>任务编号</dt><dd id="work-id"></dd></div>
                 </dl>
                 <a id="open-thread" class="btn" hidden>在 Codex 桌面打开此对话 ↗</a>
               </section>
@@ -134,7 +136,7 @@
       <fieldset class="mode-pick"><legend>运行模式</legend><label><input type="radio" name="mode" value="demo" checked>本地演示</label><label><input type="radio" name="mode" value="live">真实调用</label></fieldset>
       <div class="pair"><label class="field">编写代理<select name="builder" required></select></label><label class="field">复审代理<select name="reviewer" required></select></label></div>
       <p id="agent-hint" class="hint" hidden></p>
-      <details id="connect-help" class="connect-help" hidden><summary>如何接入自己的代理？</summary><p>在运行 Relay 的电脑上安装并登录 Codex CLI、Claude Code 或 Antigravity CLI，再重启 Relay。只有一个可用代理时，复审方可以选「本机规则复核」。</p><p>在项目目录运行 <code>node dispatch.mjs agents</code> 可查看检测结果。</p></details>
+      <details id="connect-help" class="connect-help" hidden><summary>如何接入自己的代理？</summary><p>在这台电脑安装并登录 Codex CLI、Claude Code 或 Antigravity CLI，然后到「本机代理」点「重新检测」。只有一个可用代理时，复审方可以选「本机规则复核」。</p><p>在项目目录运行 <code>node dispatch.mjs agents</code> 可查看检测结果。</p></details>
       <label class="approval-toggle"><input name="approval" type="checkbox"><span>由我在本地审批</span></label>
       <label class="field" id="approval-at" hidden>审批时点<select name="approvalAt"><option value="handoff">发送给复审方之前</option><option value="finish">复审通过、结束任务之前</option></select></label>
       <p class="form-error" id="form-error" role="alert" hidden></p>

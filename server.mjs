@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createEngine } from './engine.mjs';
 import { createAdapters } from './adapters.mjs';
+import { loginInstruction } from './public/agent-login.mjs';
 import { createMailbox } from './mailbox.mjs';
 import { codeService, modelMatchesBuilder } from './code-service.mjs';
 import { inspectCard, publicCard } from './code-projects.mjs';
@@ -13,11 +14,21 @@ import { contactPage, contactState } from './grok-contact.mjs';
 import { usageReader } from './usage.mjs';
 
 const here=path.dirname(fileURLToPath(import.meta.url));
-const publicFiles=new Map([['/',['index.html','text/html; charset=utf-8']],['/index.html',['index.html','text/html; charset=utf-8']],['/app.js',['app.js','text/javascript; charset=utf-8']],['/styles.css',['styles.css','text/css; charset=utf-8']]]);
-for (const file of ['agent-map.mjs','handoff-log.mjs']) {
-  publicFiles.set('/'+file,[file,'text/javascript; charset=utf-8']);
+const html = 'text/html; charset=utf-8';
+const publicFiles = new Map([
+  ['/', ['landing.html', html]], ['/index.html', ['landing.html', html]],
+  ['/workbench', ['index.html', html]], ['/workbench/', ['index.html', html]],
+]);
+for (const file of ['landing.js', 'tally-view.mjs', 'tally-model.mjs', 'app.js', 'agent-map.mjs', 'handoff-log.mjs', 'local-agents.mjs', 'agent-login.mjs']) {
+  publicFiles.set('/' + file, [file, 'text/javascript; charset=utf-8']);
 }
-publicFiles.set('/agent-map.css',['agent-map.css','text/css; charset=utf-8']);
+for (const file of ['landing.css', 'styles.css', 'agent-map.css', 'local-agents.css']) {
+  publicFiles.set('/' + file, [file, 'text/css; charset=utf-8']);
+}
+for (const file of ['hefu-mark.svg', 'hefu-mark-light.svg']) {
+  publicFiles.set('/brand/' + file, ['brand/' + file, 'image/svg+xml']);
+}
+publicFiles.set('/brand/hefu-tally.webp', ['brand/hefu-tally.webp', 'image/webp']);
 for (const icon of ['chatgpt','claude','grok','cue','antigravity','muse']) {
   publicFiles.set('/icons/' + icon + '.png', ['icons/' + icon + '.png', 'image/png']);
 }
@@ -37,16 +48,22 @@ async function payload(req) {
   return obj;
 }
 
-export async function launch({port=4317,dataDir=path.join(here,'data'),mailboxRoot='',liveEnabled=true,grok={},adapters:provided}={}) {
-  const adapters=provided || await createAdapters({workspace:here,liveEnabled});
+export async function launch({port=4317,dataDir=path.join(here,'data'),mailboxRoot='',liveEnabled=true,grok={},adapters:provided,detectAdapters}={}) {
+  const detect=detectAdapters || (()=>provided || createAdapters({workspace:here,liveEnabled}));
+  let adapters=provided || await detect();
+  let agentsCheckedAt=new Date().toISOString();
+  let pendingDetection=null;
   const clients=new Set();
   const usage=usageReader();
   let engine, mailbox, closing=false;
-  function snapshot(){
+  function agentSnapshot(){
     const contact=contactState(dataDir);
     const agents=adapters.agents.map(a=>a.id==='grokbot' && contact.verifiedAt ?
       {...a,contactVerifiedAt:contact.verifiedAt,detail:'Grok Bot 已在自己的对话回传本机测试回执。确认时间 '+contact.verifiedAt} : a);
-    return {jobs:engine.list(),agents,liveEnabled,mailbox:mailbox.state()};
+    return {agents,agentsCheckedAt,liveEnabled};
+  }
+  function snapshot(){
+    return {jobs:engine.list(),...agentSnapshot(),mailbox:mailbox.state()};
   }
   function frame(){return 'event: state\ndata: '+JSON.stringify(snapshot())+'\n\n';}
   function publish(){
@@ -57,8 +74,23 @@ export async function launch({port=4317,dataDir=path.join(here,'data'),mailboxRo
       else client.write(message);
     }
   }
-  const code=codeService({dataDir,adapters,liveEnabled});
-  engine=createEngine({dataDir,runStep:code.runStep,onChange:publish});
+  let code=codeService({dataDir,adapters,liveEnabled});
+  // Each stage keeps its own service until it finishes. The next stage reads the latest detection.
+  engine=createEngine({dataDir,runStep:args=>code.runStep(args),onChange:publish});
+  async function refreshAgents() {
+    if(!pendingDetection) {
+      pendingDetection=Promise.resolve().then(detect).then(next=>{
+        const nextCode=codeService({dataDir,adapters:next,liveEnabled});
+        adapters=next;
+        code=nextCode;
+        agentsCheckedAt=new Date().toISOString();
+        publish();
+        return agentSnapshot();
+      }).catch(()=>{throw fail(503,'代理检测失败，请重试。已保留上次结果。');})
+        .finally(()=>{pendingDetection=null;});
+    }
+    return pendingDetection;
+  }
   try { mailbox=createMailbox({root:mailboxRoot,dataDir,grok,onChange:publish}); }
   catch(error){engine.close();throw error;}
   // A unit of work is addressed to a pair of selected local connectors. Mode and
@@ -76,7 +108,7 @@ export async function launch({port=4317,dataDir=path.join(here,'data'),mailboxRo
       if(!remainingStage && input.mode==='live' && agent.authStatus==='logged_out') {
         // Resubmitting an existing request only retrieves the job. It cannot start another model call.
         const existing=typeof input.requestId==='string' && engine.list().some(job=>job.requestId===input.requestId.toLowerCase());
-        if(!existing) throw fail(409,'Claude Code 待登录。请在项目目录运行 node claude-login.mjs，完成后重启 Relay 重新检测，再创建任务。');
+        if(!existing) throw fail(409,loginInstruction(agent)+'完成后到「本机代理」重新检测，再创建任务。');
       }
     }
   }
@@ -95,8 +127,12 @@ export async function launch({port=4317,dataDir=path.join(here,'data'),mailboxRo
       const route=(req.url||'').split('?')[0];
       if(req.method==='GET' && route==='/api/usage') return json(200,await usage());
       if(req.method==='GET' && route==='/api/state') return json(200,snapshot());
-      if(req.method==='GET' && route==='/api/agents') return json(200,{agents:snapshot().agents});
+      if(req.method==='GET' && route==='/api/agents') return json(200,agentSnapshot());
       if(req.method==='GET' && route==='/api/code/catalog') return json(200,await code.catalog());
+      if(req.method==='GET' && route==='/license'){
+        res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8'});
+        res.end(readFileSync(path.join(here,'LICENSE')));return;
+      }
       if(req.method==='GET' && route==='/onboarding'){
         const guide=readFileSync(path.join(here,'GROK-ONBOARDING.md'));
         res.writeHead(200,{'Content-Type':'text/plain; charset=utf-8'});res.end(guide);return;
@@ -143,6 +179,7 @@ export async function launch({port=4317,dataDir=path.join(here,'data'),mailboxRo
       if(req.method!=='POST') throw fail(404,'找不到这个页面。');
       if(req.headers['x-relay-action']!=='1') throw fail(403,'缺少本机操作标记。');
       const body=await payload(req);
+      if(route==='/api/agents/refresh') return json(200,await refreshAgents());
       if(route==='/api/code/jobs') return json(201,{job:await code.submit(engine,body)});
       if(route==='/api/jobs'){
         validateRun(body);
@@ -187,7 +224,7 @@ async function main() {
   const app=await launch({port,dataDir:path.resolve(values['data-dir']||process.env.RELAY_DATA_DIR||path.join(here,'data')),
     mailboxRoot:folder?path.resolve(folder):'',liveEnabled,
     grok:{enabled:!values['demo-only'] && process.env.RELAY_NOTIFY_GROK==='1',url:process.env.GROK_BOT_WEBHOOK_URL,key:process.env.GROK_BOT_WEBHOOK_KEY}});
-  console.log('Agent Relay  '+app.url+'/');
+  console.log('合符 HEFU  '+app.url+'/');
   let exiting=false;
   const stop=()=>{if(!exiting){exiting=true;app.close().then(()=>process.exit(0));}};
   process.on('SIGINT',stop);process.on('SIGTERM',stop);

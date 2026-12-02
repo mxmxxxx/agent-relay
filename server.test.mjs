@@ -13,7 +13,22 @@ test('HTTP, live SSE, local workers, approval before review and automatic return
   const post=(route,data,extra={})=>fetch(app.url+route,{method:'POST',
     headers:{'Content-Type':'application/json','X-Relay-Action':'1',...extra},body:JSON.stringify(data)});
   const html=await fetch(app.url+'/');
-  assert.match(await html.text(),/<html/i);
+  const landing=await html.text();
+  assert.match(landing,/\/workbench#jobs/);
+  assert.match(landing,/\/landing\.js/);
+  const workspace=await (await fetch(app.url+'/workbench')).text();
+  assert.match(workspace,/id="agents-workspace"/);
+  assert.match(workspace,/\/app\.js/);
+  for (const [asset, mime] of [
+    ['/brand/hefu-mark.svg','image/svg+xml'], ['/brand/hefu-tally.webp','image/webp'],
+    ['/license','text/plain'], ['/tally-model.mjs','text/javascript'], ['/tally-view.mjs','text/javascript'],
+    ['/local-agents.mjs','text/javascript'], ['/local-agents.css','text/css'],
+  ]) {
+    const response=await fetch(app.url+asset);
+    assert.equal(response.status,200);
+    assert.ok(response.headers.get('content-type').startsWith(mime));
+    await response.arrayBuffer();
+  }
   const spec={mode:'demo',builder:'demo-builder',reviewer:'demo-reviewer',title:'Acceptance',brief:'Prepare a field test.',approval:true,approvalAt:'handoff'};
   assert.equal((await post('/api/jobs',spec,{Origin:'https://example.invalid'})).status,403);
   assert.equal((await post('/api/jobs',spec,{'X-Relay-Action':''})).status,403);
@@ -72,6 +87,12 @@ test('a known logged-out reviewer blocks new live work before the builder runs',
   assert.equal(empty.liveEnabled,true);
   assert.deepEqual(empty.jobs,[]);
   reviewer.authStatus='logged_in';
+  adapters.agents[0].authStatus='logged_out';
+  const blockedBuilder=await submit();
+  assert.equal(blockedBuilder.status,409);
+  assert.match((await blockedBuilder.json()).error,/codex login/);
+  assert.equal(calls,0);
+  adapters.agents[0].authStatus='logged_in';
   const accepted=await submit();
   assert.equal(accepted.status,201);
   const {job}=await accepted.json();
@@ -79,4 +100,82 @@ test('a known logged-out reviewer blocks new live work before the builder runs',
   const repeated=await submit();
   assert.equal(repeated.status,201);
   assert.equal((await repeated.json()).job.id,job.id);
+});
+
+test('concurrent agent refreshes share a probe and switch future stages without interrupting a running worker', {timeout:10000}, async t => {
+  const dir=await mkdtemp(path.join(tmpdir(),'relay-refresh-'));
+  const buildStarted=Promise.withResolvers(), finishBuild=Promise.withResolvers();
+  const probeStarted=Promise.withResolvers(), finishProbe=Promise.withResolvers(), reviewStarted=Promise.withResolvers();
+  const calls=[];
+  const team=[
+    {id:'codex',available:true,roles:['build']},
+    {id:'claude',available:true,roles:['review'],authStatus:'logged_in'},
+    {id:'grokbot',available:false,roles:[]}
+  ];
+  const initial={
+    agents:team, codeModels:async()=>['previous'],
+    async runStep({stage,signal}) {
+      calls.push('previous:'+stage);
+      buildStarted.resolve();
+      await finishBuild.promise;
+      assert.equal(signal.aborted,false);
+      return {text:'Original draft'};
+    }
+  };
+  const refreshed={
+    agents:team.map(agent=>({...agent,installed:true})), codeModels:async()=>['fresh'],
+    async runStep({stage}) {
+      calls.push('fresh:'+stage);
+      reviewStarted.resolve();
+      return {text:'Reviewed original draft',verdict:'pass'};
+    }
+  };
+  let probes=0, failProbe=false;
+  const app=await launch({port:0,dataDir:dir,adapters:initial,detectAdapters:async()=>{
+    probes++;
+    if(failProbe) throw new Error('fixture discovery failure');
+    probeStarted.resolve();
+    await finishProbe.promise;
+    return refreshed;
+  }});
+  t.after(async()=>{
+    finishProbe.resolve();finishBuild.resolve();await app.close();await rm(dir,{recursive:true,force:true});
+  });
+  const get=async route=>(await fetch(app.url+route)).json();
+  const post=(route,body={})=>fetch(app.url+route,{method:'POST',
+    headers:{'Content-Type':'application/json','X-Relay-Action':'1'},body:JSON.stringify(body)});
+  const check=()=>post('/api/agents/refresh');
+  assert.deepEqual((await get('/api/code/catalog')).models,['previous']);
+  const created=await post('/api/jobs',{mode:'live',liveConsent:true,builder:'codex',reviewer:'claude',
+    title:'Refresh fixture',brief:'Review this draft.',approval:false});
+  assert.equal(created.status,201);
+  await buildStarted.promise;
+  const first=check();
+  await probeStarted.promise;
+  const second=check();
+  const active=await get('/api/state');
+  assert.equal(active.jobs.length,1);
+  assert.equal(active.jobs[0].status,'building');
+  assert.ok(!active.agents[0].installed);
+  finishProbe.resolve();
+  for (const response of await Promise.all([first,second])) {
+    assert.equal(response.status,200);
+    assert.equal((await response.json()).agents[0].installed,true);
+  }
+  assert.equal(probes,1);
+  assert.deepEqual(calls,['previous:build']);
+  assert.deepEqual((await get('/api/code/catalog')).models,['fresh']);
+  finishBuild.resolve();
+  await reviewStarted.promise;
+  assert.deepEqual(calls,['previous:build','fresh:review']);
+  const checkedAt=(await get('/api/state')).agentsCheckedAt;
+  failProbe=true;
+  assert.equal((await check()).status,503);
+  const retained=await get('/api/agents');
+  assert.equal(retained.agentsCheckedAt,checkedAt);
+  assert.equal(retained.agents[0].installed,true);
+  failProbe=false;
+  assert.equal((await check()).status,200);
+  assert.equal(probes,3);
+  assert.equal((await get('/api/state')).jobs.length,1);
 });

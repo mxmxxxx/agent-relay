@@ -3,11 +3,20 @@ import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
-import { createAdapters, codexArguments, parseVendorOutput, parseClaudeAuthStatus, checkClaudeBeforeStep,
+import { createAdapters, codexArguments, parseVendorOutput, parseCodexAuthStatus, parseClaudeAuthStatus, checkClaudeBeforeStep,
   antigravityCapabilities, antigravityInvocation, antigravityWorktreeCapabilities, antigravityCodeModels,
   antigravityWorktreeInvocation } from './adapters.mjs';
 
 let adapters;
+test('Codex status retains only recognized login states and distinguishes diagnostics from logout', () => {
+  assert.equal(parseCodexAuthStatus(0,'WARNING: alias unavailable\nLogged in using ChatGPT'),'logged_in');
+  assert.equal(parseCodexAuthStatus(0,'Logged in using an API key - fixture-mask'),'logged_in');
+  assert.equal(parseCodexAuthStatus(1,'Not logged in'),'logged_out');
+  assert.equal(parseCodexAuthStatus(1,'Not logged in',true),'unknown');
+  assert.equal(parseCodexAuthStatus(1,'error: unknown command login'),'unknown');
+  assert.equal(parseCodexAuthStatus(1,'Logged in using ChatGPT'),'unknown');
+  assert.equal(parseCodexAuthStatus(0,'Unrecognized account response'),'unknown');
+});
 const unavailable = { codex: './codex', claude: './claude', antigravity: './agy' };
 const job = {
   id: 'abc', title: '验收 <试验>', brief: '核对泥土运单；签认数量。<script>仅作任务文字</script>',
