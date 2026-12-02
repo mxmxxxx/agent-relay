@@ -1,3 +1,4 @@
+import {createStateOrder} from "./state-sync.mjs";
 import {createLocalAgents} from "./local-agents.mjs";
 import {loginInstruction} from "./agent-login.mjs";
 import {createAgentMap} from "./agent-map.mjs";
@@ -38,9 +39,14 @@ let collaborationFilter = "";
 let detailId = null;
 let agentSignature = "";
 let sending = false;
-let pendingCreate = null;
+const pendingCreates = new Map();
+let navigationVersion = 0;
 let submitting = false;
+const stateOrder = createStateOrder();
 let streamCount = 0;
+let streamHealthy = false;
+let pendingReads = 0;
+let latestRead = 0;
 let noticeTimer;
 const decisionPending = new Set();
 const form = $("new-form");
@@ -62,6 +68,9 @@ function display(value) {
   return typeof value === "string" ? value : JSON.stringify(value, null, 2);
 }
 function agentName(id) {
+  if (id === "workbench") return "本机工作台";
+  if (id === "system") return "合符 HEFU";
+  if (id === "human") return "本机用户";
   if (id === "codex-chat") return "Codex 对话";
   if (id === "cli") return "本机命令行";
   const agent = [...state.agents, ...demoAgents].find(a => a.id === id);
@@ -155,6 +164,7 @@ function jobButton() {
   button.append(node("strong", "job-title"), node("span", "job-meta"), node("span", "job-route"));
   button.children[1].append(node("span", "pill"), node("span", "mode-label"));
   button.addEventListener("click", () => {
+    navigationVersion++;
     selected = button.dataset.key;
     renderJobs();
     focusJobDetail();
@@ -204,9 +214,6 @@ function updateParticipant(el, job, role, phase, caption) {
     title = "送审方";
     phase = "done";
     caption = "已提交材料";
-  } else if (job.directReview && job.status === "changes_requested") {
-    phase = "done";
-    caption = "建议修改";
   }
   const [avatar, person] = el.children;
   paintAvatar(avatar, id, role === "build" ? "✎" : "✓");
@@ -231,6 +238,7 @@ function collaborationRow() {
 }
 function stageProgress(job, role, events) {
   const building = role === "build";
+  if (!building && job.directReview && job.status === "changes_requested") return ["done", "建议修改"];
   if (!building && job.failureReason === "revision_limit") return ["stopped", "复审未通过"];
   if (job.status === (building ? "building" : "reviewing")) return ["active", "进行中"];
   if (job.nextStage === role) {
@@ -271,6 +279,7 @@ function filterButton() {
   avatar.setAttribute("aria-hidden", "true");
   button.append(avatar, node("span", "collab-filter-name"), node("span", "collab-filter-count"));
   button.onclick = () => {
+    navigationVersion++;
     collaborationFilter = button.dataset.key;
     renderCollaboration();
   };
@@ -448,7 +457,7 @@ function renderJobs() {
   }
   put($("detail-title"), job.title);
   put($("detail-brief"), job.externalReview
-    ? "由 Codex 对话登记的 Claude Code 审核回执 · " + reviewModel(job) + " · 提交 " + job.externalReview.commit.slice(0, 12)
+    ? "Claude Code 审核回执 · 接收方 " + agentName(job.seat) + " · " + reviewModel(job) + " · 提交 " + job.externalReview.commit.slice(0, 12)
     : job.brief);
   $("detail-review-model").hidden = !job.directReview;
   if (job.directReview) put($("detail-review-model"), "审核模型 · " + reviewModel(job));
@@ -578,6 +587,10 @@ function render() {
 }
 function gotoPage(next, recordHistory = true, taskId = null) {
   if (!Object.hasOwn(titles, next)) return;
+  if (page !== next || roomId !== taskId) {
+    navigationVersion++;
+    if (dialog.open) dialog.close();
+  }
   if (page !== next) inspectedApproval = null;
   const leavingAccount = next !== "usage" && accountDialog.open;
   if (leavingAccount) accountDialog.close();
@@ -609,7 +622,7 @@ window.addEventListener("hashchange", () => {
   const route = readRoute();
   gotoPage(route.page, false, route.taskId);
 });
-$("filter").onchange = () => { inspectedApproval = null; renderJobs(); };
+$("filter").onchange = () => { navigationVersion++; inspectedApproval = null; renderJobs(); };
 $("empty-action").onclick = () => {
   $("filter").value = "all";
   gotoPage("jobs");
@@ -617,6 +630,26 @@ $("empty-action").onclick = () => {
 };
 
 function updateOptions(force) {
+  const direct = fields.taskKind.value === "review";
+  $("review-options").hidden = $("review-options").disabled = !direct;
+  $("relay-options").hidden = $("relay-options").disabled = direct;
+  put($("material-label"), direct ? "待审核原稿（最多 8000 个字符）" : "任务说明");
+  fields.brief.placeholder = direct ? "粘贴要审核的原稿，保留换行与缩进" : "写明希望代理交付的内容和验收要求";
+  fields.title.maxLength = direct ? 250 : 300;
+  put($("submit-job"), direct ? "提交审核" : "创建并运行");
+  // Older local servers only expose this switch through the built-in reviewer's availability.
+  const liveEnabled = state.liveEnabled ?? state.agents.find(agent => agent.id === "local-check")?.available;
+  if (direct) {
+    const claude = state.agents.find(agent => agent.id === "claude");
+    let issue = "";
+    if (!ready) issue = "正在读取本机 Claude Code 状态…";
+    else if (liveEnabled === false) issue = "当前实例已关闭真实调用。请启用真实调用后再提交审核。";
+    else if (claude?.authStatus === "logged_out") issue = loginInstruction(claude) + "完成后到「本机代理」重新检测。";
+    else if (!claude?.available || (claude.roles && !claude.roles.includes("review"))) issue = "请安装支持审核的 Claude Code CLI，再到「本机代理」重新检测。";
+    put($("review-hint"), issue || "原稿将直接发送给 Claude Code 审核一次，使用该账户额度。");
+    $("submit-job").disabled = Boolean(issue) || submitting;
+    return;
+  }
   const live = fields.mode.value === "live";
   const agents = live ? state.agents.filter(a => a.available && !String(a.id).startsWith("demo-") && a.id !== "grokbot") : demoAgents;
   const signature = JSON.stringify([live, agents.map(a => [a.id,a.label,a.roles,a.authStatus])]);
@@ -642,8 +675,6 @@ function updateOptions(force) {
   const loggedOut = agents.filter(agent => agent.authStatus === "logged_out");
   for (const option of reviewer.options) option.disabled = option.value === builder || loggedOut.some(agent => agent.id === option.value);
   if (reviewer.value === builder) reviewer.value = [...reviewer.options].find(o => !o.disabled)?.value || "";
-  // Older local servers only expose this switch through the built-in reviewer's availability.
-  const liveEnabled = state.liveEnabled ?? state.agents.find(agent => agent.id === "local-check")?.available;
   const unavailable = live && liveEnabled === false;
   const valid = !unavailable && [fields.builder, reviewer].every(select => select.value && !select.selectedOptions[0]?.disabled);
   $("agent-hint").hidden = !live;
@@ -674,15 +705,19 @@ function openDialog() {
 document.querySelectorAll('[data-action="create"]').forEach(button => button.onclick = openDialog);
 $("cancel").onclick = $("close-dialog").onclick = () => { if (!submitting) dialog.close(); };
 dialog.addEventListener("cancel", e => { if (submitting) e.preventDefault(); });
+form.addEventListener("input", () => formError(""));
 form.addEventListener("change", e => {
   if (e.target.name === "approval") $("approval-at").hidden = !fields.approval.checked;
-  if (["mode","builder","reviewer"].includes(e.target.name)) updateOptions(e.target.name === "mode");
-  formError("");
+  if (["taskKind","mode","builder","reviewer"].includes(e.target.name)) updateOptions(["mode","taskKind"].includes(e.target.name));
 });
 async function post(path, body) {
   const response = await fetch(path, {method: "POST", headers: {"Content-Type":"application/json","X-Relay-Action":"1"}, body: JSON.stringify(body)});
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || "请求未完成。");
+  if (data.job) {
+    if (stateOrder.mutation(data)) applyJob(data.job);
+    else await readState();
+  }
   return data;
 }
 function applyJob(job) {
@@ -694,23 +729,31 @@ function applyJob(job) {
     if ((old.events?.length || 0) <= (job.events?.length || 0)) state.jobs[index] = job;
   }
 }
-async function createJob(payload) {
+async function createJob(payload, path = "/api/jobs") {
   if (sending) return;
   sending = true;
+  const origin = navigationVersion;
   const buttons = document.querySelectorAll("[data-action]");
   buttons.forEach(button => button.disabled = true);
   try {
-    const signature = JSON.stringify(payload);
-    if (pendingCreate?.signature !== signature) pendingCreate = {signature, id: crypto.randomUUID()};
-    const {job} = await post("/api/jobs", {...payload, requestId: pendingCreate.id});
-    pendingCreate = null;
-    applyJob(job);
-    selected = String(job.id);
-    $("filter").value = "all";
-    if (dialog.open) dialog.close();
-    if (page === "collaboration") gotoPage("collaboration", true, selected);
-    else { gotoPage("jobs"); focusJobDetail(); }
-    notify(payload.mode === "demo" ? "已创建本地演示任务。" : "已创建真实调用任务。");
+    const signature = JSON.stringify([path, payload]);
+    if (!pendingCreates.has(signature)) pendingCreates.set(signature, crypto.randomUUID());
+    const {job} = await post(path, {...payload, requestId:pendingCreates.get(signature)});
+    pendingCreates.delete(signature);
+    const background = origin !== navigationVersion;
+    if (!background) {
+      if (dialog.open) dialog.close();
+      selected = String(job.id);
+      $("filter").value = "all";
+      if (page === "collaboration") gotoPage("collaboration", true, selected);
+      else { gotoPage("jobs"); focusJobDetail(); }
+    } else render();
+    notify(path === "/api/reviews" ? "已提交 Claude 审核。" : payload.mode === "demo" ? "已创建本地演示任务。" : "已创建真实调用任务。");
+    if (background) {
+      const link = node("a", "", "查看任务");
+      link.href = taskHash(job.id);
+      $("notice").append(" ", link);
+    }
   } finally {
     sending = false;
     buttons.forEach(button => button.disabled = false);
@@ -723,6 +766,7 @@ function confirmLive(builder, reviewer) {
     (reviewer === "local-check" ? "复审使用本机规则。" : "") + "确认运行？");
 }
 function confirmRetry(job) {
+  if (job.directReview) return confirmDraft(job.directReview.model, true);
   if (job.nextStage !== "review") return confirmLive(job.builder, job.reviewer);
   const reviewer = agentName(job.reviewer);
   const first = job.reviewer === "local-check" ? "本次会用本机规则重新检查现有稿件。" :
@@ -732,22 +776,38 @@ function confirmRetry(job) {
   return window.confirm(first + later + "确认重试？");
 }
 
+function confirmDraft(model, retry = false) {
+  return window.confirm("将把原稿" + (retry ? "再次" : "") + "发送给 Claude Code（" + model + "）审核，消耗该账户额度。确认" + (retry ? "重试" : "提交") + "？");
+}
 form.onsubmit = async e => {
   e.preventDefault();
   if (sending || $("submit-job").disabled || !form.reportValidity()) return;
-  const payload = {
-    title: fields.title.value.trim(), brief: fields.brief.value.trim(), mode: fields.mode.value,
-    builder: fields.builder.value, reviewer: fields.reviewer.value, approval: fields.approval.checked
-  };
-  if (payload.approval) payload.approvalAt = fields.approvalAt.value;
-  if (!payload.title || !payload.brief) { formError("请填写任务名称与任务说明。"); return; }
-  if (payload.mode === "live" && !confirmLive(payload.builder,payload.reviewer)) return;
-  if (payload.mode === "live") payload.liveConsent = true;
+  const direct = fields.taskKind.value === "review";
+  const title = fields.title.value.trim();
+  const material = fields.brief.value;
+  if (!title || !material.trim()) { formError("请填写任务名称与" + (direct ? "待审核原稿。" : "任务说明。")); return; }
+  if (title.length > fields.title.maxLength) { formError("任务名称最多 " + fields.title.maxLength + " 个字符。"); return; }
+  if (material.length > 8000) { formError("内容共 " + material.length + " 个字符，请缩短至 8000 个字符以内。"); return; }
+  let payload;
+  if (direct) {
+    const model = fields.model.value.trim();
+    if (!/^claude-[a-z0-9]+(?:-[a-z0-9]+)+$/.test(model)) { formError("请填写完整 Claude 模型 ID，例如 claude-fable-5-2。"); return; }
+    if (!confirmDraft(model)) return;
+    payload = {title, draft:material, reviewer:"claude", model, seat:"workbench", liveConsent:true};
+  } else {
+    payload = {title, brief:material.trim(), mode:fields.mode.value, builder:fields.builder.value, reviewer:fields.reviewer.value, approval:fields.approval.checked};
+    if (payload.approval) payload.approvalAt = fields.approvalAt.value;
+    if (payload.mode === "live" && !confirmLive(payload.builder,payload.reviewer)) return;
+    if (payload.mode === "live") payload.liveConsent = true;
+  }
   submitting = true;
   formError("");
   updateOptions(false);
-  try { await createJob(payload); }
-  catch (error) { formError(error.message || "创建失败，请重试。"); }
+  try { await createJob(payload, direct ? "/api/reviews" : "/api/jobs"); }
+  catch (error) {
+    const message = error.message || "创建失败，请重试。";
+    if (dialog.open) formError(message); else notify(message, true);
+  }
   finally { submitting = false; updateOptions(false); }
 };
 async function runDemo() {
@@ -768,29 +828,40 @@ async function decide(action) {
   try {
     const retry = action === "retry";
     const body = retry ? {liveConsent:job.mode === "live"} : {action};
-    const result = await post("/api/jobs/" + encodeURIComponent(id) + (retry ? "/retry" : "/decision"), body);
-    applyJob(result.job);
+    await post("/api/jobs/" + encodeURIComponent(id) + (retry ? "/retry" : "/decision"), body);
     notify(action === "approve" ? (job.approvalAt === "handoff" ? "已批准发送给复审方。" : "本地验收已批准。") : action === "reject" ? "已驳回此任务。" : "已开始重试。");
-  } catch (error) { notify(error.message || "操作失败。",true); }
+  } catch (error) {
+    notify(error.message || "未收到操作回执，正在重新读取任务。",true);
+    await readState();
+  }
   finally { decisionPending.delete(id); render(); }
 }
 for (const id of ["approve","reject","retry"]) $(id).onclick = () => decide(id);
 function accept(data) {
-  if (!data || !Array.isArray(data.jobs) || !Array.isArray(data.agents)) return;
+  if (!Array.isArray(data?.jobs) || !Array.isArray(data.agents)) throw new Error("无效的工作台状态。");
+  if (!stateOrder.snapshot(data)) return false;
   state = data;
   ready = true;
   render();
+  return true;
 }
 async function readState() {
+  const request = ++latestRead;
   const before = streamCount;
+  pendingReads++;
   try {
-    const response = await fetch("/api/state", {cache:"no-store"});
+    const response = await fetch("/api/state", {cache:"no-store", signal:AbortSignal.timeout(10000)});
     if (!response.ok) throw new Error();
     const data = await response.json();
-    if (before === streamCount) accept(data);
+    if (request !== latestRead) return;
+    if (before !== streamCount && (!data.instanceId || data.instanceId !== state.instanceId)) return;
+    accept(data);
+    if (!streamHealthy) connection("定时刷新","waiting");
   } catch {
-    if (!ready) connection("连接中断，正在重试","offline");
-  }
+    if (request === latestRead && before === streamCount && !streamHealthy) {
+      connection(ready ? "连接中断，显示上次结果" : "连接中断，正在重试","offline");
+    }
+  } finally { pendingReads--; }
 }
 render();
 readState();
@@ -798,18 +869,21 @@ if (window.EventSource) {
   const source = new EventSource("/api/events");
   source.addEventListener("state", event => {
     try {
-      const data = JSON.parse(event.data);
+      if (!accept(JSON.parse(event.data))) return;
       streamCount++;
-      accept(data);
+      streamHealthy = true;
       connection("实时已连接","online");
-    } catch { connection("状态读取异常","offline"); }
+    } catch {
+      streamHealthy = false;
+      connection("状态读取异常，正在重试","offline");
+    }
   });
-  source.onopen = () => connection("实时已连接","online");
-  source.onerror = () => connection("连接中断，正在重试","offline");
-} else {
-  connection("定时刷新","waiting");
-  setInterval(readState, 3000);
+  source.onerror = () => {
+    if (streamHealthy || !ready) connection("实时连接中断，正在重试","offline");
+    streamHealthy = false;
+  };
 }
+setInterval(() => { if (!streamHealthy && !pendingReads) readState(); }, 3000);
 
 function renderDistribution(metric, updatedAt, details) {
   const chart = node("div", "distribution");

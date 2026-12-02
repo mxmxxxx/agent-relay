@@ -48,10 +48,18 @@ test('direct-review CLI sends only the original material to the named reviewer a
   const post=(route,body)=>fetch(app.url+route,{method:'POST', headers:{'Content-Type':'application/json','X-Relay-Action':'1'},body:JSON.stringify(body)});
   const input={title,draft,reviewer:'claude',model};
   assert.equal((await post('/api/reviews',input)).status,403);
+  const damaged=Buffer.from(JSON.stringify({...input,draft:'A#Z',liveConsent:true}));
+  damaged[damaged.indexOf('A#Z')+1]=0xff;
+  const badRequest=await fetch(app.url+'/api/reviews',{method:'POST',headers:{'Content-Type':'application/json','X-Relay-Action':'1'},body:damaged});
+  assert.equal(badRequest.status,400);
+  assert.deepEqual(calls,[]);
   assert.equal((await post('/api/reviews',{...input,liveConsent:true,draft:'x'.repeat(8001)})).status,400);
   assert.equal((await post('/api/reviews',{...input,liveConsent:true,model:'fable'})).status,400);
-  const created=(await cli([...args,'--live'])).data.job;
-  let result=(await cli(['wait',created.id,'4'])).data.job;
+  const {job:created,taskUrl}=(await cli([...args,'--live'])).data;
+  assert.equal(taskUrl,app.url+'/workbench#collaboration/'+created.id);
+  const waited=(await cli(['wait',created.id,'4'])).data;
+  assert.equal(waited.taskUrl,taskUrl);
+  let result=waited.job;
   assert.equal(result.status,'changes_requested');
   assert.deepEqual(result.directReview,{model,actualModel:model,verdict:'revise'});
   assert.equal(result.nextStage,null);
@@ -71,6 +79,33 @@ test('direct-review CLI sends only the original material to the named reviewer a
   const conflict=await post('/api/reviews',{...input,requestId:created.requestId,draft:'Different',liveConsent:true});
   assert.equal(conflict.status,409);
   assert.deepEqual(calls,['review']);
+});
+
+test('workbench submissions preserve the draft and both handoff directions on an idempotent retry', async t => {
+  const dir = await mkdtemp(join(tmpdir(),'hefu-workbench-review-'));
+  const agents = [{id:'claude',roles:['review'],available:true}];
+  const calls = [];
+  const app = await launch({port:0,dataDir:dir,adapters:{agents,async runStep({job,stage}) {
+    calls.push([job.brief,stage]);
+    return {...verdict,actualModel:model};
+  }}});
+  t.after(async () => {await app.close(); await rm(dir,{recursive:true,force:true});});
+  const request = {title,draft,model,reviewer:'claude',seat:'workbench',requestId:crypto.randomUUID()};
+  const post = updates => fetch(app.url+'/api/reviews',{method:'POST',
+    headers:{'Content-Type':'application/json','X-Relay-Action':'1'},body:JSON.stringify({...request,...updates})});
+  assert.equal((await post({})).status,403);
+  assert.equal((await post({seat:'unknown',liveConsent:true})).status,400);
+  const first = await post({liveConsent:true});
+  assert.equal(first.status,201);
+  const {job} = await first.json();
+  assert.equal(job.seat,'workbench');
+  const retried = await post({liveConsent:true});
+  assert.equal((await retried.json()).job.id,job.id);
+  assert.equal((await post({seat:'codex-chat',liveConsent:true})).status,409);
+  const result = (await runDispatch(['wait',job.id,'4'],{port:new URL(app.url).port})).data.job;
+  assert.deepEqual(calls,[[draft,'review']]);
+  assert.equal(result.status,'changes_requested');
+  assert.deepEqual(result.events.map(e=>[e.from,e.to]),[['workbench','claude'],['system','claude'],['claude','workbench']]);
 });
 
 test('interrupted direct reviews retry at review and a mismatched model cannot complete', async t => {
@@ -130,4 +165,16 @@ else {
   assert.equal(item.available,true);
   const output=await adapters.runStep({job:{mode:'live',directReview:{model},reviewer:'claude',title,brief:draft},stage:'review'});
   assert.deepEqual(output,{...verdict,actualModel:model});
+});
+
+
+test('direct review stdin rejects damaged bytes and preserves valid multibyte text and BOM', async () => {
+  const args=['review','claude',title,'-','--model',model,'--live'];
+  await assert.rejects(runDispatch(args,{stdin:Readable.from([Buffer.from([0x61,0xff,0x62])]),
+    fetchImpl:()=>assert.fail('damaged draft posted')}), /UTF-8/);
+  const original='\ufeff  审核🎯\n';
+  const bytes=Buffer.from(original);
+  const result=await runDispatch(args,{stdin:Readable.from([bytes.subarray(0,6),bytes.subarray(6)]),
+    fetchImpl:async (url,init)=>Response.json({draft:JSON.parse(init.body).draft})});
+  assert.equal(result.data.draft,original);
 });

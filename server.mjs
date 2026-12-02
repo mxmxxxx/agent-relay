@@ -1,4 +1,6 @@
 import http from 'node:http';
+import {randomUUID} from 'node:crypto';
+import {createStateStream} from './state-stream.mjs';
 import { readFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -19,7 +21,7 @@ const publicFiles = new Map([
   ['/', ['landing.html', html]], ['/index.html', ['landing.html', html]],
   ['/workbench', ['index.html', html]], ['/workbench/', ['index.html', html]],
 ]);
-for (const file of ['landing.js', 'tally-view.mjs', 'tally-model.mjs', 'app.js', 'agent-map.mjs', 'handoff-log.mjs', 'local-agents.mjs', 'agent-login.mjs']) {
+for (const file of ['landing.js', 'tally-view.mjs', 'tally-model.mjs', 'app.js', 'state-sync.mjs', 'agent-map.mjs', 'handoff-log.mjs', 'local-agents.mjs', 'agent-login.mjs']) {
   publicFiles.set('/' + file, [file, 'text/javascript; charset=utf-8']);
 }
 for (const file of ['landing.css', 'styles.css', 'agent-map.css', 'local-agents.css']) {
@@ -43,7 +45,7 @@ async function payload(req) {
     chunks.push(chunk);
   }
   let obj;
-  try { obj=JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch {throw fail(400,'JSON 内容无效。');}
+  try { obj=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks))); } catch {throw fail(400,'JSON 内容无效。');}
   if (!obj || typeof obj!=='object' || Array.isArray(obj)) throw fail(400,'需要 JSON 对象。');
   return obj;
 }
@@ -53,7 +55,9 @@ export async function launch({port=4317,dataDir=path.join(here,'data'),mailboxRo
   let adapters=provided || await detect();
   let agentsCheckedAt=new Date().toISOString();
   let pendingDetection=null;
-  const clients=new Set();
+  const instanceId=randomUUID();
+  let revision=0;
+  const stream=createStateStream(snapshot);
   const usage=usageReader();
   let engine, mailbox, closing=false;
   function agentSnapshot(){
@@ -63,15 +67,12 @@ export async function launch({port=4317,dataDir=path.join(here,'data'),mailboxRo
     return {agents,agentsCheckedAt,liveEnabled};
   }
   function snapshot(){
-    return {jobs:engine.list(),...agentSnapshot(),mailbox:mailbox.state()};
+    return {instanceId,revision,jobs:engine.list(),...agentSnapshot(),mailbox:mailbox.state()};
   }
-  function frame(){return 'event: state\ndata: '+JSON.stringify(snapshot())+'\n\n';}
   function publish(){
-    if (closing || !engine || !mailbox || !clients.size) return;
-    const message=frame();
-    for(const client of clients) {
-      if(client.writableLength>4*1024*1024) {client.destroy();clients.delete(client);}
-      else client.write(message);
+    if (!closing && engine && mailbox) {
+      revision++;
+      stream.publish();
     }
   }
   let code=codeService({dataDir,adapters,liveEnabled});
@@ -120,6 +121,7 @@ export async function launch({port=4317,dataDir=path.join(here,'data'),mailboxRo
     const json=(status,obj)=>{
       res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(obj));
     };
+    const sendJob=(status,job)=>json(status,{instanceId,revision,job:engine.get(job.id)});
     res.setHeader('Cache-Control','no-store');
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('Referrer-Policy','no-referrer');
@@ -170,9 +172,7 @@ export async function launch({port=4317,dataDir=path.join(here,'data'),mailboxRo
       }
       if(req.method==='GET' && route==='/api/events'){
         res.writeHead(200,{'Content-Type':'text/event-stream; charset=utf-8','Connection':'keep-alive','X-Accel-Buffering':'no'});
-        res.write('retry: 1000\n'+frame());clients.add(res);
-        const beat=setInterval(()=>res.write(': heartbeat\n\n'),15000);beat.unref();
-        res.on('close',()=>{clearInterval(beat);clients.delete(res);});return;
+        stream.connect(res);return;
       }
       if(req.method==='GET' && publicFiles.has(route)) {
         const [file,mime]=publicFiles.get(route);
@@ -183,11 +183,11 @@ export async function launch({port=4317,dataDir=path.join(here,'data'),mailboxRo
       if(req.method!=='POST') throw fail(404,'找不到这个页面。');
       if(req.headers['x-relay-action']!=='1') throw fail(403,'缺少本机操作标记。');
       const body=await payload(req);
-      if(route==='/api/reviews') return json(201,{job:engine.createReview(body)});
-      if(route==='/api/reviews/import') return json(200,{job:engine.importReview(body)});
+      if(route==='/api/reviews') return sendJob(201,engine.createReview(body));
+      if(route==='/api/reviews/import') return sendJob(200,engine.importReview(body));
       if(route==='/api/agents/refresh') return json(200,await refreshAgents());
-      if(route==='/api/code/jobs') return json(201,{job:await code.submit(engine,body)});
-      if(route==='/api/jobs') return json(201,{job:engine.create(body)});
+      if(route==='/api/code/jobs') return sendJob(201,await code.submit(engine,body));
+      if(route==='/api/jobs') return sendJob(201,engine.create(body));
       const matched=/^\/api\/jobs\/([a-f0-9-]{36})\/(decision|retry)$/.exec(route);
       if(!matched) throw fail(404,'找不到这个操作。');
       if(matched[2]==='decision'){
@@ -195,13 +195,13 @@ export async function launch({port=4317,dataDir=path.join(here,'data'),mailboxRo
         if(body.action==='approve' && existing?.status==='awaiting_approval' && existing.approvalAt==='handoff') {
           validateRun({...existing,liveConsent:true},'review');
         }
-        return json(200,{job:engine.decide(matched[1],body)});
+        return sendJob(200,engine.decide(matched[1],body));
       }
       const retried=engine.retry(matched[1],job=>{
         if(job.work && (!liveEnabled || body.liveConsent!==true)) throw fail(403,'请确认重试代码任务。');
         if(job.mode==='live' && !job.work) validateRun({...job,liveConsent:body.liveConsent},job.nextStage,true);
       });
-      return json(200,{job:retried});
+      return sendJob(200,retried);
     } catch(error) {
       if(res.headersSent) {res.destroy();return;}
       const status=Number.isInteger(error.status)?error.status:500;
@@ -211,7 +211,7 @@ export async function launch({port=4317,dataDir=path.join(here,'data'),mailboxRo
   async function close() {
     if(closing)return;
     closing=true;
-    for(const c of clients)c.end();clients.clear();
+    stream.close();
     mailbox.close();engine.close();
     if(server.listening) await new Promise(resolve=>{server.close(resolve);server.closeIdleConnections();});
   }

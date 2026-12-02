@@ -70,8 +70,8 @@ test('HTTP code dispatch gates a ready card, reuses its thread, and resumes revi
       return {verdict:'pass',text:receipt};
     }
   };
-  async function start() {
-    service = await launch({port:0,dataDir:data,liveEnabled:true,adapters});
+  async function start(liveEnabled=true) {
+    service = await launch({port:0,dataDir:data,liveEnabled,adapters});
   }
   async function request(route,body) {
     const response = await fetch(service.url+route, body === undefined ? undefined : {
@@ -169,5 +169,12 @@ test('HTTP code dispatch gates a ready card, reuses its thread, and resumes revi
   assert.ok(done.events.some(e=>e.type==='review_passed' && e.from==='claude' && e.text===receipt));
   adapters.agents[0].authStatus='logged_out';
   assert.equal((await post(spec)).data.job.status,'completed');
+  await service.close();
+  await start(false);
+  assert.equal((await post({...spec,liveConsent:false})).data.job.id,jobId);
+  assert.equal((await post({...spec,seat:'different-seat'})).status,409);
+  assert.equal((await post({...spec,card:'T-02'})).status,403);
+  assert.equal(builds.length,1);
+  assert.equal(reviews.length,2);
   assert.deepEqual((await request('/api/state')).data.jobs.map(j=>j.id),[jobId]);
 });

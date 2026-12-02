@@ -281,23 +281,27 @@ export function createEngine({ dataDir, runStep, onChange = () => {}, validateNe
     },
     importReview(input) {
       ensureOpen();
-      const {sourceKey, title, commit, model, report} = normalizeReview(input);
+      const {sourceKey, title, commit, model, report, recipient} = normalizeReview(input);
       // A namespaced receipt digest gives concurrent imports and restarts the same job ID.
       const id = [sourceKey.slice(0,8), sourceKey.slice(8,12), '8' + sourceKey.slice(13,16),
         'a' + sourceKey.slice(17,20), sourceKey.slice(20,32)].join('-');
       const existing = jobs.get(id);
+      const seat = recipient ?? 'system';
       if (existing) {
-        if (existing.kind !== 'external_review' || existing.externalReview.sourceKey !== sourceKey ||
+        // Legacy receipts always recorded codex-chat and had no recipient field.
+        const legacyReplay = recipient === undefined && existing.externalReview?.recipient === undefined;
+        if (existing.kind !== 'external_review' || (!legacyReplay && existing.seat !== seat) ||
+            existing.externalReview.sourceKey !== sourceKey ||
             existing.title !== title || existing.externalReview.commit !== commit ||
             existing.externalReview.model !== model || existing.events[0].text !== report) {
-          throw problem(409, '该来源回执已登记，内容或关联的提交不同。');
+          throw problem(409, '该来源回执已登记，内容、提交或接收席位不同。');
         }
         return structuredClone(existing);
       }
-      const recorded = event('external_review_recorded', 'claude', 'codex-chat', report);
+      const recorded = event('external_review_recorded', 'claude', seat, report);
       return save({
         id, sequence:++sequence, title, kind:'external_review', mode:'external', status:'recorded',
-        seat:'codex-chat', reviewer:'claude', externalReview:{sourceKey, commit, model},
+        seat, reviewer:'claude', externalReview:{sourceKey, commit, model, recipient:seat},
         nextStage:null, createdAt:recorded.at, events:[recorded]
       });
     },
@@ -328,8 +332,8 @@ export function createEngine({ dataDir, runStep, onChange = () => {}, validateNe
     },
     createReview(input) {
       ensureOpen();
-      if (!input || input.reviewer !== 'claude' || (input.seat !== undefined && input.seat !== 'codex-chat')) {
-        throw problem(400, '直接审核使用 codex-chat 席位与 Claude 审阅者。');
+      if (!input || input.reviewer !== 'claude' || (input.seat !== undefined && !['codex-chat','workbench'].includes(input.seat))) {
+        throw problem(400, '直接审核由 Codex 对话或本机工作台向 Claude 送审。');
       }
       if (Object.keys(input).some(k => !['reviewer','seat','title','draft','model','requestId','liveConsent'].includes(k))) {
         throw problem(400, '直接审核收到了不支持的参数。');
@@ -340,7 +344,7 @@ export function createEngine({ dataDir, runStep, onChange = () => {}, validateNe
       }
       const title = requiredText(input.title, 'Title', 250);
       requiredText(input.draft, 'Draft', 8000);
-      const spec = {title, brief:input.draft, mode:'live', reviewer:'claude', seat:'codex-chat', approval:false, approvalAt:'finish', maxRevisions:0};
+      const spec = {title, brief:input.draft, mode:'live', reviewer:'claude', seat:input.seat ?? 'codex-chat', approval:false, approvalAt:'finish', maxRevisions:0};
       return enqueue(input, spec, undefined, {model,actualModel:null,verdict:null});
     },
     decide(id, input) {
@@ -348,7 +352,7 @@ export function createEngine({ dataDir, runStep, onChange = () => {}, validateNe
       const action = input?.action;
       if (!['approve', 'reject'].includes(action)) throw problem(400, 'Unknown decision.');
       const job = lookup(id);
-      if (job.status !== 'awaiting_approval') throw problem(409, 'This job is not awaiting approval.');
+      if (job.status !== 'awaiting_approval') throw problem(409, '这项任务已不在待审批状态，请查看最新交接记录。');
       if (action === 'approve' && job.approvalAt === 'handoff') {
         const saved = change(id, { status: 'queued', handoffApproved: true, nextStage: 'review' },
           event('handoff_approved', 'human', job.reviewer, 'Operator approved the handoff to the reviewer.'));

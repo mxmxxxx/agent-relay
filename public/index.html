@@ -134,15 +134,22 @@
   </div>
   <dialog id="new-dialog" aria-labelledby="dialog-title">
     <form id="new-form">
-      <div class="dialog-head"><h2 id="dialog-title">新建接力任务</h2><button type="button" id="close-dialog" class="icon-btn" aria-label="关闭">×</button></div>
-      <label class="field">任务名称<input name="title" autocomplete="off" required placeholder="例如，核对上线验收清单"></label>
-      <label class="field">任务说明<textarea name="brief" rows="4" required placeholder="写明希望代理交付的内容和验收要求"></textarea></label>
-      <fieldset class="mode-pick"><legend>运行模式</legend><label><input type="radio" name="mode" value="demo" checked>本地演示</label><label><input type="radio" name="mode" value="live">真实调用</label></fieldset>
-      <div class="pair"><label class="field">编写代理<select name="builder" required></select></label><label class="field">复审代理<select name="reviewer" required></select></label></div>
-      <p id="agent-hint" class="hint" hidden></p>
-      <details id="connect-help" class="connect-help" hidden><summary>如何接入自己的代理？</summary><p>在这台电脑安装并登录 Codex CLI、Claude Code 或 Antigravity CLI，然后到「本机代理」点「重新检测」。只有一个可用代理时，复审方可以选「本机规则复核」。</p><p>在项目目录运行 <code>node dispatch.mjs agents</code> 可查看检测结果。</p></details>
-      <label class="approval-toggle"><input name="approval" type="checkbox"><span>由我在本地审批</span></label>
-      <label class="field" id="approval-at" hidden>审批时点<select name="approvalAt"><option value="handoff">发送给复审方之前</option><option value="finish">复审通过、结束任务之前</option></select></label>
+      <div class="dialog-head"><h2 id="dialog-title">新建任务</h2><button type="button" id="close-dialog" class="icon-btn" aria-label="关闭">×</button></div>
+      <label class="field">任务类型<select name="taskKind"><option value="relay">编写与复审接力</option><option value="review">已有原稿，请 Claude 审核</option></select></label>
+      <label class="field">任务名称<input name="title" autocomplete="off" maxlength="300" required placeholder="例如，核对上线验收清单"></label>
+      <label class="field"><span id="material-label">任务说明</span><textarea name="brief" rows="4" required placeholder="写明希望代理交付的内容和验收要求"></textarea></label>
+      <fieldset id="relay-options" aria-label="接力设置" class="task-options">
+        <fieldset class="mode-pick"><legend>运行模式</legend><label><input type="radio" name="mode" value="demo" checked>本地演示</label><label><input type="radio" name="mode" value="live">真实调用</label></fieldset>
+        <div class="pair"><label class="field">编写代理<select name="builder" required></select></label><label class="field">复审代理<select name="reviewer" required></select></label></div>
+        <p id="agent-hint" class="hint" hidden></p>
+        <details id="connect-help" class="connect-help" hidden><summary>如何接入自己的代理？</summary><p>在这台电脑安装并登录 Codex CLI、Claude Code 或 Antigravity CLI，然后到「本机代理」点「重新检测」。只有一个可用代理时，复审方可以选「本机规则复核」。</p><p>在项目目录运行 <code>node dispatch.mjs agents</code> 可查看检测结果。</p></details>
+        <label class="approval-toggle"><input name="approval" type="checkbox"><span>由我在本地审批</span></label>
+        <label class="field" id="approval-at" hidden>审批时点<select name="approvalAt"><option value="handoff">发送给复审方之前</option><option value="finish">复审通过、结束任务之前</option></select></label>
+      </fieldset>
+      <fieldset id="review-options" aria-label="直接审核设置" class="task-options" disabled hidden>
+        <label class="field">Claude 模型 ID<input name="model" required maxlength="128" value="claude-fable-5-2" autocomplete="off" spellcheck="false"></label>
+        <p id="review-hint" class="hint"></p>
+      </fieldset>
       <p class="form-error" id="form-error" role="alert" hidden></p>
       <div class="dialog-actions"><button type="button" class="btn" id="cancel">取消</button><button class="btn primary" type="submit" id="submit-job">创建并运行</button></div>
     </form>

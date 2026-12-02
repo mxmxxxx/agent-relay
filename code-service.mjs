@@ -22,7 +22,6 @@ export function codeService({dataDir,adapters,liveEnabled}) {
     return await catalogPromise;
   }
   async function submit(engine,input) {
-    if(!liveEnabled || input.liveConsent!==true) throw fail(403,'提交代码任务需要明确确认真实执行。');
     const {project,card,model}=input;
     const seat=input.seat || 'grokbot';
     if(typeof project!=='string' || typeof card!=='string' || typeof model!=='string' ||
@@ -34,6 +33,7 @@ export function codeService({dataDir,adapters,liveEnabled}) {
     }
     const previous=earlier();
     if(previous) return duplicate(previous);
+    if(!liveEnabled || input.liveConsent!==true) throw fail(403,'提交代码任务需要明确确认真实执行。');
     const c=await inspectCard(dataDir,project,card);
     if(!c.eligible) throw fail(409,'该任务未处于待派状态，或任务卡未指定受支持的异构构建与审阅角色。');
     const builder=c.builder || 'codex';

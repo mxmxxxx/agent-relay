@@ -4,13 +4,13 @@ import {pathToFileURL} from 'node:url';
 import {parseArgs} from 'node:util';
 import {reviewFromClaudeReceipt} from './external-review.mjs';
 
-const usage = 'node import-review.mjs <Claude 回执.json 或 -> --title <标题> --commit <完整 SHA> [--save]';
+const usage = 'node import-review.mjs <Claude 回执.json 或 -> --title <标题> --commit <完整 SHA> [--recipient <接收席位>] [--save]';
 const maximumReceiptBytes = 2 * 1024 * 1024;
 
 export async function importReview(args, {stdin=process.stdin, fetchImpl=fetch, port=process.env.RELAY_PORT || '4317'} = {}) {
   const {values, positionals} = parseArgs({
     args, allowPositionals:true,
-    options:{title:{type:'string'}, commit:{type:'string'}, save:{type:'boolean'}, help:{type:'boolean', short:'h'}}
+    options:{title:{type:'string'}, commit:{type:'string'}, recipient:{type:'string'}, save:{type:'boolean'}, help:{type:'boolean', short:'h'}}
   });
   if (values.help) return {usage};
   if (positionals.length !== 1 || !values.title || !values.commit) throw new Error(usage);
@@ -23,8 +23,11 @@ export async function importReview(args, {stdin=process.stdin, fetchImpl=fetch, 
     if (bytes > maximumReceiptBytes) throw new Error('原始 JSON 回执超过 2 MiB。');
     chunks.push(data);
   }
+  let text;
+  try { text = new TextDecoder('utf-8', {fatal:true}).decode(Buffer.concat(chunks)); }
+  catch { throw new Error('Claude JSON 回执需要有效的 UTF-8 编码。'); }
   let receipt;
-  try { receipt = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+  try { receipt = JSON.parse(text); }
   catch { throw new Error('无法解析 Claude JSON 回执。'); }
   const review = reviewFromClaudeReceipt(receipt, values);
   if (!values.save) return {preview:true, review};
@@ -36,7 +39,7 @@ export async function importReview(args, {stdin=process.stdin, fetchImpl=fetch, 
   });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || '本机服务登记失败。');
-  return {id:result.job.id, status:result.job.status, model:review.model, commit:review.commit,
+  return {id:result.job.id, status:result.job.status, recipient:result.job.seat, model:review.model, commit:review.commit,
     url:base + '/workbench#collaboration/' + encodeURIComponent(result.job.id)};
 }
 
