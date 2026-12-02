@@ -26,7 +26,7 @@
     <main id="workspace" tabindex="-1">
       <div class="topbar"><span><span class="local-mark" aria-hidden="true"></span>本地工作区</span><details id="mobile-agents"><summary>代理状态</summary><ul id="mobile-agent-list"></ul></details><span id="connection" data-kind="waiting" role="status"><i></i>正在连接</span></div>
       <div class="surface">
-        <header class="page-head"><div><h1 id="page-title">任务工作台</h1></div>
+        <header class="page-head"><div><h1 id="page-title" tabindex="-1">任务工作台</h1></div>
           <div class="actions"><button class="btn demo" id="demo" type="button" data-action="demo"><span aria-hidden="true">▷</span> 运行演示</button><button class="btn primary" id="new-run" type="button" data-action="create"><span aria-hidden="true">＋</span> 新建任务</button></div>
         </header>
         <p id="notice" class="notice" role="status" aria-live="polite" hidden></p>
@@ -73,7 +73,7 @@
             <div class="list" id="jobs-list"></div><p class="empty-list" id="no-jobs">正在读取任务…</p>
           </div>
           <div class="panel detail" id="detail">
-            <div class="detail-empty" id="detail-empty"><div class="relay-symbol" aria-hidden="true"><i></i><span>⇄</span><i></i></div><h2>尚未选择任务</h2><p>运行一次演示，查看编写、复审和本地验收的完整记录。</p></div>
+            <div class="detail-empty" id="detail-empty"><div class="relay-symbol" aria-hidden="true"><i></i><span>⇄</span><i></i></div><h2 id="empty-title">正在读取任务</h2><p id="empty-hint"></p><button type="button" id="empty-action" class="btn" hidden></button></div>
             <div id="job-detail" hidden>
               <div class="detail-head"><div class="badges"><span id="detail-mode" class="pill"></span><span id="detail-status" class="pill"></span></div><h2 id="detail-title" tabindex="-1"></h2><p id="detail-brief"></p>
                 <div class="route-line" aria-label="代理分工"><span>编写</span><strong id="builder"></strong><b aria-hidden="true">→</b><span>复审</span><strong id="reviewer"></strong></div></div>
@@ -88,6 +88,7 @@
                 <a id="open-thread" class="btn" hidden>在 Codex 桌面打开此对话 ↗</a>
               </section>
               <div id="decision" class="decision" hidden><div><strong id="decision-title">等待本地验收</strong><p id="decision-hint"></p></div><div class="actions"><button type="button" class="btn primary" id="approve">批准验收</button><button type="button" class="btn" id="reject">驳回</button></div></div>
+              <div id="approval-receipt" class="decision" role="status" hidden><div><strong>本次审批已处理</strong><p id="receipt-hint"></p></div></div>
               <div id="recovery" class="decision" hidden><div><strong id="recovery-title">任务已中断</strong></div><button type="button" class="btn" id="retry">重试任务</button></div>
               <div class="panel-heading log-heading"><h3>交接记录</h3><span class="count" id="event-count"></span></div>
               <ol id="timeline" class="timeline"></ol><p id="no-events" class="empty-list">等待首条交接记录。</p>

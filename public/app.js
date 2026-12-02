@@ -23,6 +23,7 @@ let page = Object.hasOwn(titles, initialPage) ? initialPage : "jobs";
 let state = { jobs: [], agents: [], mailbox: {enabled: false, letters: []} };
 let ready = false;
 let selected = null;
+let inspectedApproval = null;
 let collaborationFilter = "";
 let detailId = null;
 let agentSignature = "";
@@ -111,15 +112,20 @@ function viewedJobs() {
     return true;
   });
 }
+function focusJobDetail() {
+  $("detail-title").focus();
+  if (window.matchMedia("(max-width:760px)").matches) $("detail").scrollIntoView({block:"start"});
+}
 function jobButton() {
   const button = node("button", "job");
   button.type = "button";
+  button.setAttribute("aria-controls", "job-detail");
   button.append(node("strong", "job-title"), node("span", "job-meta"), node("span", "job-route"));
   button.children[1].append(node("span", "pill"), node("span", "mode-label"));
   button.addEventListener("click", () => {
     selected = button.dataset.key;
     renderJobs();
-    if (window.matchMedia("(max-width:760px)").matches) $("detail").scrollIntoView({block:"start"});
+    focusJobDetail();
   });
   return button;
 }
@@ -180,7 +186,7 @@ function collaborationRow() {
     selected = row.dataset.key;
     $("filter").value = "all";
     gotoPage("jobs");
-    $("detail-title").focus();
+    focusJobDetail();
   };
   return row;
 }
@@ -273,7 +279,9 @@ function updateEvent(el, ev) {
   put(head.children[0], eventNames[ev.type] || ev.type || "交接");
   put(head.children[1], timeText(ev.at));
   head.children[1].title = ev.at || "";
-  put(route, [ev.from, ev.to].filter(Boolean).join(" → "));
+  const participants = [ev.from, ev.to].filter(Boolean);
+  put(route, participants.map(id => id === "human" ? "本机用户" : id === "system" ? "Agent Relay" : agentName(id)).join(" → "));
+  route.title = participants.join(" → ");
   route.hidden = !route.textContent;
   const text = display(ev.text);
   const lengthy = text.length > 480 || text.split("\n").length > 8;
@@ -284,9 +292,16 @@ function updateEvent(el, ev) {
   if (lengthy) put(long.lastElementChild, text);
 }
 function renderJobs() {
+  const onDecision = $("decision").contains(document.activeElement);
   const jobs = viewedJobs();
-  if (!jobs.some(job => String(job.id) === selected)) selected = jobs.length ? String(jobs[0].id) : null;
-  const job = jobs.find(j => String(j.id) === selected);
+  const pendingOnly = page === "approvals" || $("filter").value === "pending";
+  // Keep the inspected task on screen when its approval clears, including via SSE from another window.
+  const pinned = pendingOnly && selected !== null && selected === inspectedApproval;
+  const job = jobs.find(j => String(j.id) === selected) || (pinned ? state.jobs.find(j => String(j.id) === selected) : jobs[0]);
+  if (job) selected = String(job.id);
+  else if (!pinned) selected = null;
+  inspectedApproval = pendingOnly ? selected : null;
+  const receipt = pendingOnly && job && job.status !== "awaiting_approval";
   $("queue-filter").hidden = page === "approvals";
   put($("queue-title"), page === "approvals" ? "等待本地决定" : "任务队列");
   put($("queue-count"), jobs.length);
@@ -298,6 +313,11 @@ function renderJobs() {
   if (!job) {
     detailId = null;
     $("timeline").replaceChildren();
+    const approvals = page === "approvals";
+    put($("empty-title"), !ready ? "正在读取任务" : jobs.length ? "选择要查看的任务" : approvals ? "当前没有待审批任务" : "没有匹配此状态的任务");
+    put($("empty-hint"), !ready ? "" : jobs.length ? "在队列中选择一项任务，查看代理的交接记录。" : approvals ? "新任务需要你决定时，会出现在这里。" : "清除筛选即可查看其他任务。");
+    $("empty-action").hidden = !ready || jobs.length > 0;
+    put($("empty-action"), approvals ? "返回工作台" : "清除筛选");
     return;
   }
   if (detailId !== selected) {
@@ -323,6 +343,9 @@ function renderJobs() {
   if (hasThread) threadLink.href = "codex://threads/" + encodeURIComponent(threadId);
   else threadLink.removeAttribute("href");
   $("decision").hidden = job.status !== "awaiting_approval";
+  $("approval-receipt").hidden = !receipt;
+  if (receipt) put($("receipt-hint"), jobs.length ? "在队列中选择下一项任务，查看并处理它的审批。" : "当前待审批队列已清空。");
+  if (onDecision && $("decision").hidden) $("detail-title").focus();
   const handoff = job.approvalAt === "handoff";
   put($("decision-title"), handoff ? "等待交接审批" : "等待本地验收");
   put($("decision-hint"), handoff ? "批准后，此次交付材料将发送给复审方。" : "代理复审已通过，请检查交接记录后决定。");
@@ -424,43 +447,67 @@ function render() {
 }
 function gotoPage(next, recordHistory = true) {
   if (!Object.hasOwn(titles, next)) return;
+  if (page !== next) inspectedApproval = null;
+  const leavingAccount = next !== "usage" && accountDialog.open;
+  if (leavingAccount) accountDialog.close();
   page = next;
   if (page === "usage") loadUsage();
   if (recordHistory && location.hash !== "#" + next) history.pushState(null, "", "#" + next);
   render();
+  if (leavingAccount) $("page-title").focus({preventScroll:true});
 }
 document.querySelectorAll("[data-page]").forEach(el => el.onclick = () => gotoPage(el.dataset.page));
+document.querySelector(".skip").onclick = event => {
+  event.preventDefault();
+  $("workspace").focus();
+};
 window.addEventListener("hashchange", () => gotoPage(location.hash.slice(1) || "jobs", false));
-$("filter").onchange = renderJobs;
+$("filter").onchange = () => { inspectedApproval = null; renderJobs(); };
+$("empty-action").onclick = () => {
+  $("filter").value = "all";
+  gotoPage("jobs");
+  ($("filter").getClientRects().length ? $("filter") : $("welcome-panel").querySelector("button")).focus();
+};
 
 function updateOptions(force) {
   const live = fields.mode.value === "live";
   const agents = live ? state.agents.filter(a => a.available && !String(a.id).startsWith("demo-") && a.id !== "grokbot") : demoAgents;
-  const signature = JSON.stringify([live, agents.map(a => [a.id,a.label,a.roles])]);
+  const signature = JSON.stringify([live, agents.map(a => [a.id,a.label,a.roles,a.authStatus])]);
   if (signature !== agentSignature || force) {
     agentSignature = signature;
     for (const [name, role] of [["builder","build"],["reviewer","review"]]) {
       const select = fields[name];
       const previous = select.value;
       const options = agents.filter(a => (role !== "build" || a.id !== "local-check") && (!a.roles || a.roles.includes(role)));
-      const entries = options.map(a => new Option(agentName(a.id), a.id));
+      const entries = options.map(agent => {
+        const loggedOut = agent.authStatus === "logged_out";
+        const option = new Option(agentName(agent.id) + (loggedOut ? " · 待登录" : ""), agent.id);
+        option.disabled = loggedOut || (role === "review" && agent.id === fields.builder.value);
+        return option;
+      });
       select.replaceChildren(...entries);
-      if (options.some(a => a.id === previous)) select.value = previous;
-      else if (role === "review") select.value = options.find(a => a.id !== fields.builder.value)?.id || "";
-      else if (options.length) select.value = options[0].id;
+      if (!force && entries.some(option => option.value === previous)) select.value = previous;
+      else select.value = entries.find(option => !option.disabled)?.value || "";
     }
   }
   const reviewer = fields.reviewer;
   const builder = fields.builder.value;
-  for (const option of reviewer.options) option.disabled = option.value === builder;
+  const loggedOut = agents.find(agent => agent.authStatus === "logged_out");
+  for (const option of reviewer.options) option.disabled = option.value === builder || option.value === loggedOut?.id;
   if (reviewer.value === builder) reviewer.value = [...reviewer.options].find(o => !o.disabled)?.value || "";
-  const valid = !!builder && !!reviewer.value && builder !== reviewer.value;
+  // Older local servers only expose this switch through the built-in reviewer's availability.
+  const liveEnabled = state.liveEnabled ?? state.agents.find(agent => agent.id === "local-check")?.available;
+  const unavailable = live && liveEnabled === false;
+  const valid = !unavailable && [fields.builder, reviewer].every(select => select.value && !select.selectedOptions[0]?.disabled);
   $("agent-hint").hidden = !live;
-  $("connect-help").hidden = !live;
-  const needsLogin = agents.some(agent => agent.authStatus === "logged_out" && [builder, reviewer.value].includes(agent.id));
-  put($("agent-hint"), needsLogin ? "Claude Code 待登录。在项目目录运行 node claude-login.mjs 后再提交。"
-    : valid ? "提交前会请你确认接收任务的代理及账户用量。"
-    : "当前没有可用的编写与复审组合。你可以先运行本地演示，或接入本机 CLI。");
+  $("connect-help").hidden = !live || unavailable;
+  let hint;
+  if (unavailable) hint = "当前实例已关闭真实调用。请在服务终端按 Ctrl+C，保留原端口和数据目录，去掉 --demo-only 后重启。若设置了 RELAY_LIVE=0，请先取消该设置。";
+  else if (!ready) hint = "正在读取本机代理状态…";
+  else if (loggedOut) hint = "Claude Code 待登录。在项目目录运行 node claude-login.mjs，完成后重启 Relay 重新检测。" + (valid ? "当前组合可以运行。" : "");
+  else if (valid) hint = "提交前会请你确认接收任务的代理及账户用量。";
+  else hint = "当前没有可用的编写与复审组合。你可以先运行本地演示，或接入本机 CLI。";
+  put($("agent-hint"), hint);
   $("submit-job").disabled = !valid || submitting;
 }
 function formError(message) {
@@ -516,6 +563,7 @@ async function createJob(payload) {
     gotoPage("jobs");
     notify(payload.mode === "demo" ? "已创建本地演示任务。" : "已创建真实调用任务。");
     if (dialog.open) dialog.close();
+    focusJobDetail();
   } finally {
     sending = false;
     buttons.forEach(button => button.disabled = false);
@@ -529,7 +577,7 @@ function confirmLive(builder, reviewer) {
 }
 form.onsubmit = async e => {
   e.preventDefault();
-  if (sending || submitting || !form.reportValidity()) return;
+  if (sending || $("submit-job").disabled || !form.reportValidity()) return;
   const payload = {
     title: fields.title.value.trim(), brief: fields.brief.value.trim(), mode: fields.mode.value,
     builder: fields.builder.value, reviewer: fields.reviewer.value, approval: fields.approval.checked
@@ -557,13 +605,13 @@ async function decide(action) {
   if (!job || decisionPending.has(id)) return;
   if (action === "retry" && job.mode === "live" && !confirmLive(job.builder,job.reviewer)) return;
   decisionPending.add(id);
+  if ($(action) === document.activeElement) $("detail-title").focus();
   renderJobs();
   try {
     const retry = action === "retry";
     const body = retry ? {liveConsent:job.mode === "live"} : {action};
     const result = await post("/api/jobs/" + encodeURIComponent(id) + (retry ? "/retry" : "/decision"), body);
     applyJob(result.job);
-    if (retry && result.job) selected = String(result.job.id);
     notify(action === "approve" ? (job.approvalAt === "handoff" ? "已批准发送给复审方。" : "本地验收已批准。") : action === "reject" ? "已驳回此任务。" : "已开始重试。");
   } catch (error) { notify(error.message || "操作失败。",true); }
   finally { decisionPending.delete(id); render(); }
@@ -630,6 +678,10 @@ function renderDistribution(metric, updatedAt, details) {
   return [chart, axis];
 }
 
+function emptyUsageLabel(name) {
+  return name === "Cue" || name === "Muse" ? "尚未接入用量" : "暂无本机用量记录";
+}
+
 function usageCard(app, updatedAt, expanded) {
   const card = node("article", "panel usage-card");
   card.dataset.account = app.name;
@@ -644,9 +696,9 @@ function usageCard(app, updatedAt, expanded) {
   const quotas = app.metrics.filter(m => Number.isFinite(m.remaining) || Number.isFinite(m.percent));
   if (!app.metrics.length) {
     card.classList.add("unmeasured");
-    card.append(node("p", "", "暂无用量数据"));
+    card.append(node("p", "", emptyUsageLabel(app.name)));
   }
-  if (!quotas.length && ["Grok Bot","Claude Code"].includes(app.name)) {
+  if (app.metrics.length && !quotas.length && ["Grok Bot","Claude Code"].includes(app.name)) {
     card.append(node("small", "", "暂无有效额度快照"));
   }
   const format = new Intl.DateTimeFormat("zh-CN", {month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});
@@ -666,7 +718,8 @@ function usageCard(app, updatedAt, expanded) {
     details.append(node("p", "", metric.label + " · " + format.format(new Date(metric.at)) + " 采样"));
   }
   if (app.name === "Claude Code") {
-    const link = node("a", "", "重置时间未记录 · 查看官方用量 ↗");
+    if (quotas.some(metric => !metric.reset)) card.append(node("small", "", "本机采样未提供完整的重置时间。"));
+    const link = node("a", "", "查看 Claude 官方用量 ↗");
     link.href = "https://claude.ai/settings/usage";
     link.target = "_blank";
     link.rel = "noopener noreferrer";
@@ -693,11 +746,12 @@ let flight;
 let closingCard = false;
 
 function animateCard(returning, origin = drawnButton.getBoundingClientRect()) {
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches || !drawnButton.isConnected) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches || !drawnButton.isConnected || !origin.width) {
     if (returning) accountDialog.close();
     return;
   }
   const sheet = accountDialog.querySelector(".account-sheet");
+  const openingSnapshot = usageData;
   const target = sheet.getBoundingClientRect();
   const dx = target.left + target.width/2 - origin.left - origin.width/2;
   const dy = target.top + target.height/2 - origin.top - origin.height/2;
@@ -731,11 +785,14 @@ function animateCard(returning, origin = drawnButton.getBoundingClientRect()) {
   ];
   flight = animations;
   Promise.all(animations.map(a => a.finished)).then(() => {
-    if (closingCard) accountDialog.close();
+    if (flight === animations && closingCard && accountDialog.open) accountDialog.close();
   }).catch(() => {}).finally(() => {
     front.remove();
     for (const a of animations) a.cancel();
-    if (flight === animations) flight = null;
+    if (flight === animations) {
+      flight = null;
+      if (!closingCard && accountDialog.open && usageData !== openingSnapshot) renderSelectedAccount();
+    }
   });
 }
 
@@ -751,6 +808,28 @@ function returnToDeck(event) {
 }
 accountDialog.querySelector("form").addEventListener("submit", returnToDeck);
 accountDialog.addEventListener("cancel", returnToDeck);
+
+// The native backdrop retargets pointer events to the dialog. A drag or a
+// text selection may also finish there, so match both ends of a single tap.
+let backdropStart = null;
+function onBackdrop(event) {
+  if (event.target !== accountDialog) return false;
+  const box = accountDialog.getBoundingClientRect();
+  return event.clientX < box.left || event.clientX >= box.right ||
+    event.clientY < box.top || event.clientY >= box.bottom;
+}
+accountDialog.addEventListener("pointerdown", event => {
+  backdropStart = event.isPrimary && event.button === 0 && onBackdrop(event)
+    ? {x:event.clientX, y:event.clientY} : null;
+});
+accountDialog.addEventListener("pointercancel", () => { backdropStart = null; });
+accountDialog.addEventListener("click", event => {
+  const start = backdropStart;
+  backdropStart = null;
+  if (start && onBackdrop(event) && Math.hypot(event.clientX - start.x, event.clientY - start.y) <= 10) {
+    returnToDeck(event);
+  }
+});
 const accountIcons = {"ChatGPT":"chatgpt", "Claude Code":"claude", "Grok Bot":"grok", "Cue":"cue", "Antigravity":"antigravity", "Muse":"muse"};
 function accountLogo(app) {
   const image = node("img", "account-logo");
@@ -773,8 +852,14 @@ function renderSelectedAccount() {
   if (focused === "SUMMARY" || focused === "A") content.querySelector(focused)?.focus();
 }
 accountDialog.addEventListener("close", () => {
+  if (accountDialog.open) return;
+  backdropStart = null;
+  if (flight) {
+    for (const animation of flight) animation.cancel();
+    flight = null;
+  }
   drawnButton?.classList.remove("is-drawn");
-  drawnButton?.focus({preventScroll:true});
+  if (drawnButton?.getClientRects().length) drawnButton.focus({preventScroll:true});
   drawnButton = null;
   closingCard = false;
   selectedAccount = null;
@@ -791,14 +876,16 @@ function updateDeck(data) {
       button.type = "button";
       button.dataset.account = app.name;
       button.setAttribute("aria-haspopup", "dialog");
-      button.append(accountLogo(app), node("strong", "", accountTitle(app)), node("small", "deck-preview"), node("span", "deck-arrow", "↗"));
+      button.append(accountLogo(app), node("strong", "", accountTitle(app)), node("small", "deck-preview"), node("span", "deck-arrow", "›"));
       button.lastChild.setAttribute("aria-hidden", "true");
       button.onclick = () => {
+        if (selectedAccount) return;
         drawnButton = button;
         const origin = button.getBoundingClientRect();
         selectedAccount = app.name;
         renderSelectedAccount();
         accountDialog.showModal();
+        accountDialog.querySelector(".account-sheet").scrollTop = 0;
         button.classList.add("is-drawn");
         animateCard(false, origin);
       };
@@ -806,10 +893,11 @@ function updateDeck(data) {
     }
     existing.delete(app.name);
     const metric = app.metrics[0];
-    let preview = "暂无用量数据";
+    let preview = emptyUsageLabel(app.name);
     if (metric) {
       const remaining = metric.remaining ?? (Number.isFinite(metric.percent) ? 100 - metric.percent : null);
-      preview = remaining === null ? "近 7 天 · " + metric.value :
+      const kind = {个:"会话", 条:"消息"}[metric.unit] || "";
+      preview = remaining === null ? "近 7 天 · " + metric.value + kind :
         metric.label.split(" · ").at(-1).replace(/额度(已用|剩余)/, "剩余") + " " + Number(remaining.toFixed(2)) + "%";
     }
     put(button.querySelector(".deck-preview"), preview);
@@ -828,8 +916,11 @@ async function loadUsage() {
     if (!response.ok) throw Error();
     const data = await response.json();
     updateDeck(data);
-    put($("usage-status"), "最近读取 " + new Date(data.updatedAt).toLocaleString());
-  } catch { put($("usage-status"), "读取失败，请刷新重试。"); }
+    put($("usage-status"), "最近读取 " + new Date(data.updatedAt).toLocaleString("zh-CN"));
+  } catch {
+    const previous = usageData && new Date(usageData.updatedAt).toLocaleString("zh-CN");
+    put($("usage-status"), previous ? "刷新失败，仍显示 " + previous + " 的数据。" : "读取失败，请刷新重试。");
+  }
   finally { button.disabled = false; }
 }
 $("refresh-usage").onclick = loadUsage;

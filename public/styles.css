@@ -7,6 +7,7 @@
 }
 * {box-sizing:border-box}
 body {margin:0; min-width:280px}
+html:has(dialog[open]) {overflow:hidden}
 [hidden] {display:none!important}
 button,input,select,textarea {font:inherit}
 button {cursor:pointer}
@@ -332,7 +333,7 @@ input[type=radio],input[type=checkbox] {accent-color:#3a2864}
 #account-dialog .flying-card {position:fixed;box-sizing:border-box;margin:0;pointer-events:none;backface-visibility:hidden;z-index:1}
 #account-dialog .usage-card {border:0;padding:12px clamp(18px,4vw,34px) 28px}
 #account-dialog h3 {font-size:1.65rem}
-.account-toolbar {padding:16px 18px 0}
+.account-toolbar {position:sticky;top:0;z-index:1;margin:0;padding:12px 18px 6px;background:#fff}
 .account-toolbar .btn {min-height:34px;border:none;background:#f2ecfa;color:#604388}
 @media(prefers-reduced-motion:no-preference) {
   .deck-card {transition:transform .15s,background .15s}
@@ -358,6 +359,14 @@ input[type=radio],input[type=checkbox] {accent-color:#3a2864}
 .daily-entry {font-variant-numeric:tabular-nums}
 .usage-card.unmeasured {background:#faf8fd}
 .usage-card.unmeasured p {color:var(--dim);font-size:.85rem}
+@media(pointer:coarse) {
+  .usage-head .btn,.account-toolbar .btn {min-height:44px}
+  .event-long summary,.usage-breakdown summary,.connect-help summary,.agents summary,#mobile-agents summary {
+    display:list-item;align-content:center;min-height:44px;padding-block:8px;
+  }
+  .usage-card a {display:inline-flex;align-items:center;justify-self:start;min-height:44px}
+  .account-sheet {max-height:min(90dvh,calc(100dvh - 52px))}
+}
 .rail nav button {min-height:40px}
 .agents summary {font-size:.84rem;color:#e8ddfb}
 .agents[open] ul {margin-top:12px}

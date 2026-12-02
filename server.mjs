@@ -42,7 +42,7 @@ export async function launch({port=4317,dataDir=path.join(here,'data'),mailboxRo
     const contact=contactState(dataDir);
     const agents=adapters.agents.map(a=>a.id==='grokbot' && contact.verifiedAt ?
       {...a,contactVerifiedAt:contact.verifiedAt,detail:'Grok Bot 已在自己的对话回传本机测试回执。确认时间 '+contact.verifiedAt} : a);
-    return {jobs:engine.list(),agents,mailbox:mailbox.state()};
+    return {jobs:engine.list(),agents,liveEnabled,mailbox:mailbox.state()};
   }
   function frame(){return 'event: state\ndata: '+JSON.stringify(snapshot())+'\n\n';}
   function publish(){
@@ -60,7 +60,8 @@ export async function launch({port=4317,dataDir=path.join(here,'data'),mailboxRo
   // A unit of work is addressed to a pair of selected local connectors. Mode and
   // role are checked server-side, even if a stale dashboard shows an old list.
   function validateRun(input, remainingStage) {
-    if(input.mode==='live' && (!liveEnabled || input.liveConsent!==true)) throw fail(403,'请确认向所选真实执行器发送任务。');
+    if(input.mode==='live' && !liveEnabled) throw fail(403,'当前实例已关闭真实调用，请在启用真实调用后重试。');
+    if(input.mode==='live' && input.liveConsent!==true) throw fail(403,'请确认向所选真实执行器发送任务。');
     if(input.builder===input.reviewer) throw fail(400,'请选择不同的起草者和审阅者。');
     if(typeof input.brief!=='string' || input.brief.length>8000) throw fail(400,'任务说明应在 8000 个字符以内。');
     for(const [id,role] of [[input.builder,'build'],[input.reviewer,'review']]) {
@@ -68,6 +69,11 @@ export async function launch({port=4317,dataDir=path.join(here,'data'),mailboxRo
       const agent=adapters.agents.find(a=>a.id===id);
       if(!agent?.available || (agent.roles && !agent.roles.includes(role))) throw fail(400,'执行器不可用或角色不符。');
       if((input.mode==='demo')!==id.startsWith('demo-')) throw fail(400,'执行器与任务模式不符。');
+      if(!remainingStage && input.mode==='live' && agent.authStatus==='logged_out') {
+        // Resubmitting an existing request only retrieves the job. It cannot start another model call.
+        const existing=typeof input.requestId==='string' && engine.list().some(job=>job.requestId===input.requestId.toLowerCase());
+        if(!existing) throw fail(409,'Claude Code 待登录。请在项目目录运行 node claude-login.mjs，完成后重启 Relay 重新检测，再创建任务。');
+      }
     }
   }
   const server=http.createServer(async (req,res)=>{
