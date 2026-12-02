@@ -1,3 +1,6 @@
+import {createAgentMap} from "./agent-map.mjs";
+import {renderHandoffLog} from "./handoff-log.mjs";
+
 const $ = id => document.getElementById(id);
 const labels = {
   queued: "排队中", building: "编写中", reviewing: "复审中", awaiting_approval: "待本地验收",
@@ -18,8 +21,22 @@ const demoAgents = [
   {id: "demo-reviewer", label: "演示复审代理", roles: ["review"]}
 ];
 const running = new Set(["queued", "building", "reviewing"]);
-const initialPage = location.hash.slice(1);
-let page = Object.hasOwn(titles, initialPage) ? initialPage : "jobs";
+function taskHash(id) {
+  return "#collaboration/" + encodeURIComponent(id);
+}
+function readRoute() {
+  const fragment = location.hash.slice(1);
+  if (fragment.startsWith("collaboration/")) {
+    const id = fragment.slice("collaboration/".length);
+    try { return {page:"collaboration", taskId:decodeURIComponent(id) || null}; }
+    catch { return {page:"collaboration", taskId:id}; }
+  }
+  return {page:Object.hasOwn(titles, fragment) ? fragment : "jobs", taskId:null};
+}
+const initialRoute = readRoute();
+let page = initialRoute.page;
+let roomId = initialRoute.taskId;
+let logAgent = "";
 let state = { jobs: [], agents: [], mailbox: {enabled: false, letters: []} };
 let ready = false;
 let selected = null;
@@ -169,8 +186,7 @@ function updateParticipant(el, job, role, phase, caption) {
   put(person.lastElementChild, agentName(id));
 }
 function collaborationRow() {
-  const row = node("button", "collab-row");
-  row.type = "button";
+  const row = node("a", "collab-row");
   const task = node("span", "collab-job");
   task.append(node("strong"), node("small"));
   const route = node("span", "collab-route");
@@ -178,16 +194,10 @@ function collaborationRow() {
   connector.setAttribute("aria-hidden", "true");
   route.append(participantNode("build"), connector, participantNode("review"));
   const end = node("span", "collab-end");
-  const open = node("span", "collab-open", "↗");
+  const open = node("span", "collab-open", "›");
   open.setAttribute("aria-hidden", "true");
   end.append(node("span", "pill"), open);
   row.append(task, route, end);
-  row.onclick = () => {
-    selected = row.dataset.key;
-    $("filter").value = "all";
-    gotoPage("jobs");
-    focusJobDetail();
-  };
   return row;
 }
 function stageProgress(job, role, events) {
@@ -211,6 +221,7 @@ function jobParticipants(job) {
   return [job.builder, job.reviewer, dispatchSeat(job)].filter(Boolean);
 }
 function updateCollaborationRow(row, job) {
+  row.setAttribute("href", taskHash(job.id));
   const [task, route, end] = row.children;
   put(task.firstElementChild, job.title);
   const meta = [job.mode === "live" ? "真实调用" : "本地演示"];
@@ -265,6 +276,40 @@ function renderCollaboration() {
     (focused.isConnected && focused.getClientRects().length ? focused : fallback).focus({preventScroll: true});
   }
 }
+
+const agentMap = createAgentMap($("task-agent-map"), {
+  agentName, paintAvatar, stageProgress,
+  onSelect(id) { logAgent = id || ""; renderRoom(); }
+});
+
+function renderRoom() {
+  const job = state.jobs.find(item => String(item.id) === roomId);
+  $("room-layout").hidden = !job;
+  $("room-message").hidden = !!job;
+  $("room-meta").hidden = !job;
+  $("manage-task").hidden = !job;
+  const heading = job?.title || (ready ? "找不到这项任务" : "正在读取任务");
+  put($("page-title"), heading);
+  document.title = heading + " · Agent Relay";
+  if (!job) {
+    put($("room-message"), ready ? "当前工作区没有这项任务。可返回协作任务列表重新选择。" : "正在读取本机交接记录…");
+    return;
+  }
+  badge($("room-status"), statusLabel(job), tone(job.status));
+  put($("room-mode"), job.mode === "live" ? "真实调用" : "本地演示");
+  put($("manage-task"), job.status === "awaiting_approval" ? "前往工作台审批" : "在工作台打开");
+  if (!jobParticipants(job).includes(logAgent)) logAgent = "";
+  agentMap.update(job, logAgent);
+  const count = renderHandoffLog($("task-handoffs"), job, agentName, logAgent, $("include-status").checked);
+  put($("log-count"), count + " 条");
+}
+$("include-status").onchange = renderRoom;
+$("manage-task").onclick = () => {
+  selected = roomId;
+  $("filter").value = "all";
+  gotoPage("jobs");
+  focusJobDetail();
+};
 function eventNode() {
   const li = node("li", "event");
   const header = node("div", "event-head");
@@ -329,6 +374,7 @@ function renderJobs() {
   badge($("detail-mode"), job.mode === "live" ? "真实调用" : "本地演示", job.mode === "live" ? "live" : "neutral");
   badge($("detail-status"), statusLabel(job), tone(job.status));
   put($("builder"), agentName(job.builder)); put($("reviewer"), agentName(job.reviewer));
+  $("open-conversation").setAttribute("href", taskHash(job.id));
   const work = job.work;
   const threadId = job.codexThreadId;
   const hasThread = typeof threadId === "string" && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(threadId);
@@ -429,39 +475,64 @@ function render() {
     put(li.children[0], agentName(a.id) + (a.contactVerifiedAt ? " · 回执已验证" : a.id==="grokbot" ? " · 待验证" : pendingLogin ? " · 待登录" : a.available ? " · 可用" : " · 不可用"));
     put(li.children[1], display(a.detail));
   });
-  $("page-title").textContent = titles[page];
-  document.title = titles[page] + " · Agent Relay";
+  if (!roomId) {
+    put($("page-title"), titles[page]);
+    document.title = titles[page] + " · Agent Relay";
+  }
   const welcome = page === "jobs" && ready && state.jobs.length === 0;
   $("welcome-panel").hidden = !welcome;
   $("stats").hidden = page !== "jobs" || welcome;
   $("job-workspace").hidden = welcome || (page !== "jobs" && page !== "approvals");
-  $("collaboration-workspace").hidden = page !== "collaboration";
+  $("collaboration-workspace").hidden = page !== "collaboration" || !!roomId;
+  $("collab-task").hidden = !roomId;
+  $("back-to-collaboration").hidden = !roomId;
+  if (!roomId) {
+    $("manage-task").hidden = true;
+    $("room-meta").hidden = true;
+  }
   $("usage-workspace").hidden = page !== "usage";
-  $("demo").parentElement.hidden = page === "usage" || welcome;
+  $("demo").parentElement.hidden = page === "usage" || welcome || !!roomId;
   $("demo").hidden = page === "collaboration" && state.jobs.length === 0;
   $("mail-workspace").hidden = page !== "mail";
   if (page === "mail") renderMail();
-  if (page === "collaboration") renderCollaboration();
+  if (roomId) renderRoom();
+  else if (page === "collaboration") renderCollaboration();
   if (!$("job-workspace").hidden) renderJobs();
   if (dialog.open) updateOptions(false);
 }
-function gotoPage(next, recordHistory = true) {
+function gotoPage(next, recordHistory = true, taskId = null) {
   if (!Object.hasOwn(titles, next)) return;
   if (page !== next) inspectedApproval = null;
   const leavingAccount = next !== "usage" && accountDialog.open;
   if (leavingAccount) accountDialog.close();
+  const previousRoom = roomId;
   page = next;
+  roomId = next === "collaboration" ? taskId : null;
+  if (roomId !== previousRoom) {
+    logAgent = "";
+    $("include-status").checked = false;
+  }
   if (page === "usage") loadUsage();
-  if (recordHistory && location.hash !== "#" + next) history.pushState(null, "", "#" + next);
+  const hash = roomId ? taskHash(roomId) : "#" + next;
+  if (recordHistory && location.hash !== hash) history.pushState(null, "", hash);
   render();
-  if (leavingAccount) $("page-title").focus({preventScroll:true});
+  if (roomId && roomId !== previousRoom) {
+    $("page-title").focus();
+    window.scrollTo(0, 0);
+  } else if (previousRoom && page === "collaboration" && !roomId) {
+    const row = Array.from($("collab-list").children).find(el => el.dataset.key === previousRoom);
+    (row || $("page-title")).focus();
+  } else if (leavingAccount) $("page-title").focus({preventScroll:true});
 }
 document.querySelectorAll("[data-page]").forEach(el => el.onclick = () => gotoPage(el.dataset.page));
 document.querySelector(".skip").onclick = event => {
   event.preventDefault();
   $("workspace").focus();
 };
-window.addEventListener("hashchange", () => gotoPage(location.hash.slice(1) || "jobs", false));
+window.addEventListener("hashchange", () => {
+  const route = readRoute();
+  gotoPage(route.page, false, route.taskId);
+});
 $("filter").onchange = () => { inspectedApproval = null; renderJobs(); };
 $("empty-action").onclick = () => {
   $("filter").value = "all";
@@ -560,10 +631,10 @@ async function createJob(payload) {
     applyJob(job);
     selected = String(job.id);
     $("filter").value = "all";
-    gotoPage("jobs");
-    notify(payload.mode === "demo" ? "已创建本地演示任务。" : "已创建真实调用任务。");
     if (dialog.open) dialog.close();
-    focusJobDetail();
+    if (page === "collaboration") gotoPage("collaboration", true, selected);
+    else { gotoPage("jobs"); focusJobDetail(); }
+    notify(payload.mode === "demo" ? "已创建本地演示任务。" : "已创建真实调用任务。");
   } finally {
     sending = false;
     buttons.forEach(button => button.disabled = false);

@@ -14,6 +14,10 @@ import { usageReader } from './usage.mjs';
 
 const here=path.dirname(fileURLToPath(import.meta.url));
 const publicFiles=new Map([['/',['index.html','text/html; charset=utf-8']],['/index.html',['index.html','text/html; charset=utf-8']],['/app.js',['app.js','text/javascript; charset=utf-8']],['/styles.css',['styles.css','text/css; charset=utf-8']]]);
+for (const file of ['agent-map.mjs','handoff-log.mjs']) {
+  publicFiles.set('/'+file,[file,'text/javascript; charset=utf-8']);
+}
+publicFiles.set('/agent-map.css',['agent-map.css','text/css; charset=utf-8']);
 for (const icon of ['chatgpt','claude','grok','cue','antigravity','muse']) {
   publicFiles.set('/icons/' + icon + '.png', ['icons/' + icon + '.png', 'image/png']);
 }

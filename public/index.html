@@ -7,6 +7,7 @@
   <title>Agent Relay · 接力工作台</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/agent-map.css">
   <script type="module" src="/app.js"></script>
 </head>
 <body>
@@ -26,8 +27,13 @@
     <main id="workspace" tabindex="-1">
       <div class="topbar"><span><span class="local-mark" aria-hidden="true"></span>本地工作区</span><details id="mobile-agents"><summary>代理状态</summary><ul id="mobile-agent-list"></ul></details><span id="connection" data-kind="waiting" role="status"><i></i>正在连接</span></div>
       <div class="surface">
-        <header class="page-head"><div><h1 id="page-title" tabindex="-1">任务工作台</h1></div>
+        <header class="page-head"><div class="page-heading">
+          <a href="#collaboration" id="back-to-collaboration" class="room-back" hidden><span aria-hidden="true">←</span> 协作任务</a>
+          <h1 id="page-title" tabindex="-1">任务工作台</h1>
+          <div id="room-meta" class="room-meta" hidden><span id="room-status" class="pill"></span><span id="room-mode"></span></div>
+          </div>
           <div class="actions"><button class="btn demo" id="demo" type="button" data-action="demo"><span aria-hidden="true">▷</span> 运行演示</button><button class="btn primary" id="new-run" type="button" data-action="create"><span aria-hidden="true">＋</span> 新建任务</button></div>
+          <button type="button" id="manage-task" class="btn" hidden>在工作台打开</button>
         </header>
         <p id="notice" class="notice" role="status" aria-live="polite" hidden></p>
         <section id="welcome-panel" class="welcome-panel" aria-labelledby="welcome-title" hidden>
@@ -61,11 +67,27 @@
         </section>
         <section id="collaboration-workspace" class="panel collaboration-panel" aria-labelledby="collab-title" hidden>
           <div class="collab-toolbar">
-            <div><h2 id="collab-title">任务分工</h2><p>选择参与者筛选任务，点开任务查看完整交接记录。</p></div>
+            <div><h2 id="collab-title">协作任务</h2><p>按参与者筛选，或打开任务查看关系图与交接对话。</p></div>
           </div>
           <div id="collab-roster" class="collab-roster" role="group" aria-label="按参与者筛选任务" hidden></div>
           <div id="collab-list" class="collab-list"></div>
           <div class="empty-list" id="collab-empty"><p id="collab-empty-text">正在读取协作记录…</p><button type="button" class="btn" id="collab-demo" data-action="demo" hidden>运行演示</button></div>
+        </section>
+        <section id="collab-task" aria-labelledby="page-title" hidden>
+          <p id="room-message" class="panel empty-list" role="status" hidden></p>
+          <div class="room-layout" id="room-layout" hidden>
+            <section class="panel relationship-panel" aria-labelledby="map-title">
+              <header class="room-panel-head"><h2 id="map-title">协作关系</h2><p>点选代理，筛选它发出或收到的记录。</p></header>
+              <div id="task-agent-map"></div>
+            </section>
+            <section class="panel conversation-panel" aria-labelledby="handoffs-title">
+              <header class="room-panel-head conversation-head">
+                <div><h2 id="handoffs-title">交接对话</h2><span id="log-count" class="count"></span></div>
+                <label><input type="checkbox" id="include-status"> 显示调度事件</label>
+              </header>
+              <div id="task-handoffs"></div>
+            </section>
+          </div>
         </section>
         <section id="job-workspace" class="split">
           <div class="panel queue"><div class="panel-heading"><h2 id="queue-title">任务队列</h2><span class="count" id="queue-count">0</span></div>
@@ -76,7 +98,7 @@
             <div class="detail-empty" id="detail-empty"><div class="relay-symbol" aria-hidden="true"><i></i><span>⇄</span><i></i></div><h2 id="empty-title">正在读取任务</h2><p id="empty-hint"></p><button type="button" id="empty-action" class="btn" hidden></button></div>
             <div id="job-detail" hidden>
               <div class="detail-head"><div class="badges"><span id="detail-mode" class="pill"></span><span id="detail-status" class="pill"></span></div><h2 id="detail-title" tabindex="-1"></h2><p id="detail-brief"></p>
-                <div class="route-line" aria-label="代理分工"><span>编写</span><strong id="builder"></strong><b aria-hidden="true">→</b><span>复审</span><strong id="reviewer"></strong></div></div>
+                <div class="route-line" aria-label="代理分工"><span>编写</span><strong id="builder"></strong><b aria-hidden="true">→</b><span>复审</span><strong id="reviewer"></strong><a id="open-conversation" href="#collaboration">查看协作对话 <span aria-hidden="true">→</span></a></div></div>
               <section class="work-info" id="work-info" aria-label="代码工作包" hidden>
                 <dl id="work-fields">
                   <div><dt>项目</dt><dd id="work-project"></dd></div><div><dt>任务卡</dt><dd id="work-card"></dd></div>
