@@ -1,31 +1,63 @@
-# Agent Relay 本机调度台
+# Agent Relay
 
-每台设备运行自己的服务、任务库和浏览器面板。程序只监听 127.0.0.1。任务交接直接触发下一步，浏览器使用 Server-Sent Events 接收进度。任务与回执保存在本机。
+把简报交给一个 agent 起草，再让另一个 agent 审阅。Agent Relay 在你的电脑上记录每次交接。打开协作视图，就能看到每项任务由谁负责、交给了谁、现在是否轮到你验收。
 
-## 启动与迁移
+![协作视图中的演示任务，每行显示负责起草和复审的代理以及当前任务状态](docs/images/collaboration.png)
 
-1. 在装有 Node.js 22 或更高版本的设备解压整个发行包。
-2. 在解压目录执行 `node server.mjs`，Windows 也可以双击 `start.cmd`。打开 [本机调度台](http://127.0.0.1:4317/)。
-3. 点「一键演示」体验起草、审阅、退回、修订和人工验收。两个本机子进程使用模板和规则，不消耗模型额度。
-4. 点「新建任务」选择演示或真实执行器，设置是否需要审批。选择交接前审批时，系统先保存草稿，批准后才把它交给审阅者；选择最终验收时，审阅完成后等待决定。关闭审批时普通交接可自行完成。
-5. 按 Ctrl+C 停止前台服务。使用 `node server.mjs --port 4320 --data-dir ./my-data` 可更换端口和存储位置。每个数据目录同一时刻只允许运行一个服务进程。
+## 从一个本地演示开始
 
-在另一台 Windows、macOS 或 Linux 设备上可使用同一个源码发行包，各自运行上述命令。包中不带任务、信件、账号或密钥。各设备分别进行 CLI 登录，按需指定本机信箱。每个实例独立派工；如果两台机器各自观察同一共享信箱，只在其中一台启用 Grok webhook，避免两台各自投递一遍。回环端口适用于本机，不提供局域网远程访问。
+需要 **Node.js 22 或更高版本**。项目使用 Node.js 内置模块，下载源码后即可启动。
 
-## 真实执行与权限
+```sh
+git clone https://github.com/mxmxxxx/agent-relay.git
+cd agent-relay
+npm start
+```
 
-需要 Grok Bot 直接向 Antigravity / Claude 派发协作任务，或按任务卡在独立 Git worktree 改代码并异构审阅时，使用 [Grok Bot 协作与代码派工](GROK-ONBOARDING.md)。
+也可以从 GitHub 下载 ZIP，解压后在项目目录运行 `node server.mjs`。Windows 用户可双击 `start.cmd`。终端保持运行，打开[本机工作台](http://127.0.0.1:4317/)。
 
-- **Codex CLI** 支持起草或审阅（只读沙箱），也支持在独立 worktree 中改代码。**Claude Code** 支持起草、文本审阅和 Git 差异审阅，使用禁工具文本模式。各设备分别安装并登录所选 CLI。若自动发现失败，可在启动环境中用 `RELAY_CODEX_PATH` 或 `RELAY_CLAUDE_PATH` 指定原生命令的绝对路径。
-- Claude 显示「待登录」时，在调度台项目目录打开终端运行 `node claude-login.mjs`。也可以用 `node claude-login.mjs --status` 单独核对状态。若任务已在审阅阶段暂停，完成登录后选中原任务并点「重试审阅」。系统会重新检查登录状态，将原草稿交给 Claude，沿用已经完成的起草结果。
-- 真实任务会把这次的简报、上一稿和需要的反馈发给所选服务，并使用相应账号的额度。起草和审阅选择不同执行器。本机结构检查只核对长度及 Markdown 围栏，不等同于另一模型的质量审查。内置任务产生文字成果；发布、提交、合并和改写业务仓库由既有项目流程负责。
-- **Antigravity** 可以通过独立的 `agy` CLI 承担通用起草、文本/差异审阅（`--mode plan --sandbox`），以及任务卡独立 worktree 代码构建（`--mode auto` 或 `accept-edits` 配合 `--sandbox`）。可用 `RELAY_ANTIGRAVITY_PATH` 指定可执行文件。若设备只装了桌面端或 IDE，先安装并登录 `agy` CLI。[Antigravity 官方无界面用法](https://antigravity.google/docs/cli/headless/)
-- **Grok Bot** 可通过 `dispatch.mjs` 向本机发起通用协作任务或仓库任务卡，也可使用下文的异步信箱 routine 接口。
-- 凡需人工选择，操作台会显示本地任务的审批节点。第三方自身的提权、付款或账户确认仍在原应用完成。本地验收不会批准原厂动作。
-- 最多同时执行两项任务，每项默认最多返工两次。API 可设 `maxRevisions: 0` 将外部调用限制为一次起草和一次审阅。进程重启时，未完成的执行会标记中断，手动重试从未完成的阶段继续；等待人工决定的任务保留原状态。对于超时或断线产生的不确定结果，先查看供应商记录，再决定是否重试。
-- `node server.mjs --demo-only` 关闭真实模型执行和对外 webhook，仍可使用本地演示与只读信箱面板。
+1. 在工作台点「运行演示」。两个本机执行器会为登录功能编写验收清单、退回一次并修订。全程无需模型账号，也不消耗额度。
+2. 打开[协作视图](http://127.0.0.1:4317/#collaboration)，找到「验收清单接力演示」。同一行列出负责起草和复审的 agent。点进任务可对照草稿、复审意见和交接时间线。以后任务多了，点选参与者即可只看它参与的任务。
+3. 任务进入「待本地验收」后，在详情点「批准验收」。工作台会把这项任务标为「已完成」，刷新页面仍可查看记录。
 
-## 观察 Lester 信箱
+## 接入你自己的 agent
+
+在同一台电脑安装并登录需要的 CLI，然后用 `npm start` 启动 Relay。如果服务已经启动后才安装 CLI，或先前使用了 `--demo-only`，可按 Ctrl+C 停止后重新启动。另开终端，在 Relay 目录查看本机执行器和可用状态。
+
+```sh
+node dispatch.mjs agents
+```
+
+| 想让谁参与 | 在 Relay 中可以做什么 |
+| --- | --- |
+| Codex CLI、Antigravity CLI（`agy`） | 起草或审阅文本，也可按任务卡在独立 Git worktree 中实现改动或审阅差异。 |
+| Claude Code（`claude`） | 起草文本、审阅草稿或代码差异。 |
+| 本机结构检查（`local-check`） | 只用一个模型时可选作复审方，检查文本长度和 Markdown 围栏。 |
+| Grok Bot | 从已绑定的电脑通过 CLI 派工，或通过可选的信箱 webhook 接单。 |
+
+在工作台点「新建任务」，写明交付要求，选择「真实调用」，再选择不同的起草方与复审方。例如，让 Antigravity 起草一个缓存失效方案，再让 Claude Code 检查并发写入时会不会读到旧值。勾选「由我在本地审批」，可以在草稿发给复审方之前，或在复审结束时决定是否继续。确认提交后，所选服务会收到本次简报和执行所需的稿件、反馈，并使用对应账号的额度。
+
+想从 Grok Bot 派工，或让 agent 在仓库里实际改代码？[Grok Bot 协作与代码派工指南](GROK-ONBOARDING.md)包含项目登记、任务卡示例和预览命令。
+
+## 查看账号用量
+
+在[用量页](http://127.0.0.1:4317/#usage)点开软件卡片查看明细。ChatGPT 卡显示本机 Codex 记录中的额度窗口，Claude Code 卡可显示本机 token 用量，Grok Bot 卡可显示已同步的用户消息数，Antigravity 卡统计近期活跃的会话。macOS 上，Claude 和 Grok Bot 还能读取桌面应用最近采样账号的剩余额度。重置时间取决于来源提供的时间戳。Cue 和 Muse 当前仅有卡片，尚无可读的用量指标。
+
+## 本机运行与排查
+
+| 遇到的情况 | 操作 |
+| --- | --- |
+| 只想体验演示 | 运行 `npm start -- --demo-only`。此模式仅执行本地演示，并关闭对外 webhook。 |
+| 默认端口已占用，或需要并行开一个工作区 | 运行 `node server.mjs --port 4320 --data-dir ./my-data`，然后打开[新工作区](http://127.0.0.1:4320/)。CLI 派工时在该终端将 `RELAY_PORT` 也设为 `4320`。 |
+| 已安装的 CLI 在列表中不可用 | 查看「代理状态」给出的原因。若无法定位可执行文件，启动前设置 `RELAY_CODEX_PATH`、`RELAY_CLAUDE_PATH` 或 `RELAY_ANTIGRAVITY_PATH` 为对应原生 CLI 的绝对路径。Antigravity 需要独立的 `agy` 命令。 |
+| Claude 提示待登录 | 在 Relay 目录执行 `node claude-login.mjs`。用 `node claude-login.mjs --status` 核对后，在原任务重试审阅，沿用已有草稿。 |
+| 想停机或换设备 | 在服务终端按 Ctrl+C。同一目录重启会恢复任务记录和待审批项。进行中的任务会标为中断，可以从未完成阶段手动重试。 |
+
+Relay 仅监听 `127.0.0.1`，默认把任务和回执保存在项目的 `data/`。每个数据目录同一时间只能运行一个实例。其他 Windows、macOS 或 Linux 设备可以各自启动本地工作区，分别登录所需的 CLI。多个实例观察同一共享信箱时，只在一个实例启用 Grok webhook，可避免重复投递。
+
+一个实例最多同时执行两项任务。工作台创建的通用任务默认最多返工两次，CLI 的 `dispatch.mjs task` 默认最多返工一次。需要将一次执行限制为一轮起草和审阅时，可通过 API 设置 `maxRevisions: 0` 或在 CLI 指定 `--revisions 0`。若中断前的外部调用可能已经完成，可先核对供应商记录再重试。第三方提权、付款或账号确认仍在对应应用处理。代码任务保留独立工作分支，后续提交、合并和发布沿用项目流程。
+
+## 可选的项目共享信箱
 
 启动时可用 `--mailbox "你的项目/docs/mailbox"` 或 `RELAY_MAILBOX` 指定含 `to-lead` 和 `to-grok` 的本机目录。当前设备上若工具和 `fde-01` 同级，会自动找到该信箱。没有配置时，任务调度仍可独立运行。
 
@@ -40,7 +72,7 @@
 
 [Grok Bot 官方 routine 说明](https://docs.x.ai/grok-bot/skills-routines-and-automations)
 
-## 本地接口和测试
+## 本地接口
 
 `GET /api/state` 获取当前实例完整快照。`GET /api/events` 返回持续的 SSE；每次变更和重连都发送最新快照。写接口使用同源 JSON 并带 `X-Relay-Action: 1`。
 
@@ -52,4 +84,16 @@
 | `POST /api/jobs/<id>/decision` | 用 approve 或 reject 处理一个待决节点。 |
 | `POST /api/jobs/<id>/retry` | 在核实上一次执行后，显式重试失败或中断的阶段。真实任务需再次带 liveConsent。 |
 
-在发行目录执行 `node --test`。测试会在系统临时目录创建独立实例，覆盖持久化、断线恢复、收件去重、审批拦截、本机执行器及 HTTP/SSE，不调用在线模型。
+## 参与开发
+
+工作台使用原生 HTML、CSS 和 JavaScript。修改 `public/` 后刷新浏览器即可预览。服务端入口在 `server.mjs`，任务状态和交接流程在 `engine.mjs`，本机执行器在 `adapters.mjs`，软件用量采集在 `usage.mjs`。修改服务端文件后重启进程。
+
+可在仓库根目录运行完整测试。
+
+```sh
+npm test
+```
+
+测试使用临时工作目录和本地执行器，覆盖任务持久化、重试、信箱、审批、代码任务和 HTTP/SSE。提交 issue 时请附上 Node.js 版本、操作系统和用演示任务可复现的步骤。提交界面改动时可附上演示截图。
+
+仪表盘使用的软件图标及其来源见[第三方素材说明](THIRD_PARTY_NOTICES.md)。

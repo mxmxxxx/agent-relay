@@ -15,7 +15,8 @@
     <aside class="rail">
       <div class="brand"><span class="brandmark" aria-hidden="true"><i></i><i></i></span><strong>Agent Relay</strong></div>
       <nav aria-label="工作区导航">
-        <button type="button" data-page="jobs" aria-current="page">任务</button>
+        <button type="button" data-page="jobs" aria-current="page">工作台</button>
+        <button type="button" data-page="collaboration">协作视图</button>
         <button type="button" data-page="approvals">审批<span class="nav-count" id="pending-count" hidden>0</span></button>
         <button type="button" data-page="mail">信箱</button>
         <button type="button" data-page="usage">用量</button>
@@ -26,9 +27,24 @@
       <div class="topbar"><span><span class="local-mark" aria-hidden="true"></span>本地工作区</span><details id="mobile-agents"><summary>代理状态</summary><ul id="mobile-agent-list"></ul></details><span id="connection" data-kind="waiting" role="status"><i></i>正在连接</span></div>
       <div class="surface">
         <header class="page-head"><div><h1 id="page-title">任务工作台</h1></div>
-          <div class="actions"><button class="btn demo" id="demo" type="button"><span aria-hidden="true">▷</span> 一键演示</button><button class="btn primary" id="new-run" type="button"><span aria-hidden="true">＋</span> 新建任务</button></div>
+          <div class="actions"><button class="btn demo" id="demo" type="button" data-action="demo"><span aria-hidden="true">▷</span> 运行演示</button><button class="btn primary" id="new-run" type="button" data-action="create"><span aria-hidden="true">＋</span> 新建任务</button></div>
         </header>
         <p id="notice" class="notice" role="status" aria-live="polite" hidden></p>
+        <section id="welcome-panel" class="welcome-panel" aria-labelledby="welcome-title" hidden>
+          <div class="welcome-copy">
+            <h2 id="welcome-title">启动你的第一次接力</h2>
+            <p>运行本地演示，看两个代理编写、复审并交回成果，由你验收。演示无需登录，也不消耗账户额度。</p>
+            <div class="actions welcome-actions">
+              <button type="button" class="btn primary" data-action="demo"><span aria-hidden="true">▷</span> 运行演示</button>
+              <button type="button" class="btn" data-action="create">新建任务</button>
+            </div>
+          </div>
+          <div class="welcome-route" role="group" aria-label="演示任务的分工">
+            <div class="welcome-step" data-role="build"><span class="collab-avatar" aria-hidden="true">✎</span><span><small>编写代理</small><strong>起草验收清单</strong></span></div>
+            <span class="collab-connector" aria-hidden="true">→</span>
+            <div class="welcome-step" data-role="review"><span class="collab-avatar" aria-hidden="true">✓</span><span><small>复审代理</small><strong>核对验收标准</strong></span></div>
+          </div>
+        </section>
         <div id="stats" class="stats">
           <div><span>全部任务</span><b data-stat="all">—</b></div><div><span>执行中</span><b data-stat="running">—</b></div>
           <div><span>待本地审批</span><b data-stat="pending">—</b></div><div><span>已完成</span><b data-stat="done">—</b></div>
@@ -43,6 +59,14 @@
             </div>
           </dialog>
         </section>
+        <section id="collaboration-workspace" class="panel collaboration-panel" aria-labelledby="collab-title" hidden>
+          <div class="collab-toolbar">
+            <div><h2 id="collab-title">任务分工</h2><p>选择参与者筛选任务，点开任务查看完整交接记录。</p></div>
+          </div>
+          <div id="collab-roster" class="collab-roster" role="group" aria-label="按参与者筛选任务" hidden></div>
+          <div id="collab-list" class="collab-list"></div>
+          <div class="empty-list" id="collab-empty"><p id="collab-empty-text">正在读取协作记录…</p><button type="button" class="btn" id="collab-demo" data-action="demo" hidden>运行演示</button></div>
+        </section>
         <section id="job-workspace" class="split">
           <div class="panel queue"><div class="panel-heading"><h2 id="queue-title">任务队列</h2><span class="count" id="queue-count">0</span></div>
             <div class="queue-filter" id="queue-filter"><label for="filter">状态</label><select id="filter"><option value="all">全部状态</option><option value="running">执行中</option><option value="pending">待审批</option><option value="done">已完成</option><option value="other">已驳回或异常</option></select></div>
@@ -51,12 +75,12 @@
           <div class="panel detail" id="detail">
             <div class="detail-empty" id="detail-empty"><div class="relay-symbol" aria-hidden="true"><i></i><span>⇄</span><i></i></div><h2>尚未选择任务</h2><p>运行一次演示，查看编写、复审和本地验收的完整记录。</p></div>
             <div id="job-detail" hidden>
-              <div class="detail-head"><div class="badges"><span id="detail-mode" class="pill"></span><span id="detail-status" class="pill"></span></div><h2 id="detail-title"></h2><p id="detail-brief"></p>
+              <div class="detail-head"><div class="badges"><span id="detail-mode" class="pill"></span><span id="detail-status" class="pill"></span></div><h2 id="detail-title" tabindex="-1"></h2><p id="detail-brief"></p>
                 <div class="route-line" aria-label="代理分工"><span>编写</span><strong id="builder"></strong><b aria-hidden="true">→</b><span>复审</span><strong id="reviewer"></strong></div></div>
               <section class="work-info" id="work-info" aria-label="代码工作包" hidden>
                 <dl id="work-fields">
                   <div><dt>项目</dt><dd id="work-project"></dd></div><div><dt>任务卡</dt><dd id="work-card"></dd></div>
-                  <div><dt>Codex 模型</dt><dd id="work-model"></dd></div><div><dt>派工席位</dt><dd id="work-seat"></dd></div>
+                  <div><dt>构建模型</dt><dd id="work-model"></dd></div><div><dt>派工席位</dt><dd id="work-seat"></dd></div>
                   <div class="wide"><dt>工作分支</dt><dd id="work-branch"></dd></div>
                   <div class="wide"><dt>工作目录</dt><dd id="work-worktree"></dd></div>
                   <div class="wide"><dt>Relay 任务编号</dt><dd id="work-id"></dd></div>
@@ -87,6 +111,7 @@
       <fieldset class="mode-pick"><legend>运行模式</legend><label><input type="radio" name="mode" value="demo" checked>本地演示</label><label><input type="radio" name="mode" value="live">真实调用</label></fieldset>
       <div class="pair"><label class="field">编写代理<select name="builder" required></select></label><label class="field">复审代理<select name="reviewer" required></select></label></div>
       <p id="agent-hint" class="hint" hidden></p>
+      <details id="connect-help" class="connect-help" hidden><summary>如何接入自己的代理？</summary><p>在运行 Relay 的电脑上安装并登录 Codex CLI、Claude Code 或 Antigravity CLI，再重启 Relay。只有一个可用代理时，复审方可以选「本机规则复核」。</p><p>在项目目录运行 <code>node dispatch.mjs agents</code> 可查看检测结果。</p></details>
       <label class="approval-toggle"><input name="approval" type="checkbox"><span>由我在本地审批</span></label>
       <label class="field" id="approval-at" hidden>审批时点<select name="approvalAt"><option value="handoff">发送给复审方之前</option><option value="finish">复审通过、结束任务之前</option></select></label>
       <p class="form-error" id="form-error" role="alert" hidden></p>

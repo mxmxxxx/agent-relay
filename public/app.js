@@ -12,7 +12,7 @@ const eventNames = {
   approval_requested: "请求本地审批", review_revise: "复审要求修改", review_passed: "复审通过",
   handoff_approved: "已批准交接"
 };
-const titles = {usage: "Agent 用量", jobs: "任务工作台", approvals: "待审批", mail: "本地信箱"};
+const titles = {jobs: "任务工作台", collaboration: "协作视图", approvals: "待审批", mail: "本地信箱", usage: "Agent 用量"};
 const demoAgents = [
   {id: "demo-builder", label: "演示编写代理", roles: ["build"]},
   {id: "demo-reviewer", label: "演示复审代理", roles: ["review"]}
@@ -23,6 +23,7 @@ let page = Object.hasOwn(titles, initialPage) ? initialPage : "jobs";
 let state = { jobs: [], agents: [], mailbox: {enabled: false, letters: []} };
 let ready = false;
 let selected = null;
+let collaborationFilter = "";
 let detailId = null;
 let agentSignature = "";
 let sending = false;
@@ -128,6 +129,135 @@ function updateJobButton(el, job) {
   badge(el.children[1].children[0], statusLabel(job), tone(job.status));
   put(el.children[1].children[1], job.mode === "live" ? "真实调用" : "本地演示");
   put(el.children[2], agentName(job.builder) + " → " + agentName(job.reviewer));
+}
+const participantIcons = {codex: "chatgpt", claude: "claude", antigravity: "antigravity", grokbot: "grok"};
+function participantNode(role) {
+  const seat = node("span", "collab-seat");
+  seat.dataset.role = role;
+  const avatar = node("span", "collab-avatar");
+  avatar.setAttribute("aria-hidden", "true");
+  const person = node("span", "collab-person");
+  person.append(node("small", "collab-role"), node("strong", "collab-agent"));
+  seat.append(avatar, person);
+  return seat;
+}
+function paintAvatar(avatar, id, fallback) {
+  if (avatar.dataset.agent === id) return;
+  avatar.dataset.agent = id;
+  if (Object.hasOwn(participantIcons, id)) {
+    const logo = node("img");
+    logo.src = "/icons/" + participantIcons[id] + ".png";
+    logo.alt = "";
+    logo.width = logo.height = 24;
+    avatar.replaceChildren(logo);
+  } else {
+    avatar.textContent = fallback;
+  }
+}
+function updateParticipant(el, job, role, phase, caption) {
+  const id = role === "build" ? job.builder : job.reviewer;
+  const [avatar, person] = el.children;
+  paintAvatar(avatar, id, role === "build" ? "✎" : "✓");
+  el.dataset.phase = phase;
+  put(person.firstElementChild, (role === "build" ? "编写" : "复审") + " · " + caption);
+  put(person.lastElementChild, agentName(id));
+}
+function collaborationRow() {
+  const row = node("button", "collab-row");
+  row.type = "button";
+  const task = node("span", "collab-job");
+  task.append(node("strong"), node("small"));
+  const route = node("span", "collab-route");
+  const connector = node("span", "collab-connector", "→");
+  connector.setAttribute("aria-hidden", "true");
+  route.append(participantNode("build"), connector, participantNode("review"));
+  const end = node("span", "collab-end");
+  const open = node("span", "collab-open", "↗");
+  open.setAttribute("aria-hidden", "true");
+  end.append(node("span", "pill"), open);
+  row.append(task, route, end);
+  row.onclick = () => {
+    selected = row.dataset.key;
+    $("filter").value = "all";
+    gotoPage("jobs");
+    $("detail-title").focus();
+  };
+  return row;
+}
+function stageProgress(job, role, events) {
+  const building = role === "build";
+  if (job.status === (building ? "building" : "reviewing")) return ["active", "进行中"];
+  if (job.nextStage === role) {
+    if (job.status === "failed" || job.status === "interrupted") return ["stopped", labels[job.status]];
+    if (job.status === "awaiting_approval") return ["waiting", "待批准交接"];
+    if (job.status === "queued") return ["waiting", building && job.revision ? "待修订" : "排队中"];
+  }
+  if (events.has(building ? "build_result" : "review_passed") || job.status === "completed") {
+    return ["done", building ? "已交付" : "已通过"];
+  }
+  if (!building && events.has("review_revise")) return ["waiting", "已退回修改"];
+  return ["waiting", "未开始"];
+}
+function dispatchSeat(job) {
+  return job.work?.seat || job.seat;
+}
+function jobParticipants(job) {
+  return [job.builder, job.reviewer, dispatchSeat(job)].filter(Boolean);
+}
+function updateCollaborationRow(row, job) {
+  const [task, route, end] = row.children;
+  put(task.firstElementChild, job.title);
+  const meta = [job.mode === "live" ? "真实调用" : "本地演示"];
+  const dispatcher = dispatchSeat(job);
+  if (dispatcher) meta.push(agentName(dispatcher) + " 派工");
+  put(task.lastElementChild, meta.join(" · "));
+  const events = new Set((job.events || []).map(event => event.type));
+  updateParticipant(route.firstElementChild, job, "build", ...stageProgress(job, "build", events));
+  updateParticipant(route.lastElementChild, job, "review", ...stageProgress(job, "review", events));
+  badge(end.firstElementChild, statusLabel(job), tone(job.status));
+}
+function filterButton() {
+  const button = node("button", "collab-filter");
+  button.type = "button";
+  const avatar = node("span", "collab-avatar");
+  avatar.setAttribute("aria-hidden", "true");
+  button.append(avatar, node("span", "collab-filter-name"), node("span", "collab-filter-count"));
+  button.onclick = () => {
+    collaborationFilter = button.dataset.key;
+    renderCollaboration();
+  };
+  return button;
+}
+function renderCollaboration() {
+  const focused = document.activeElement;
+  const hadFocus = $("collaboration-workspace").contains(focused);
+  const counts = new Map();
+  for (const job of state.jobs) {
+    for (const id of new Set(jobParticipants(job))) counts.set(id, (counts.get(id) || 0) + 1);
+  }
+  const ids = [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a) || agentName(a).localeCompare(agentName(b), "zh-CN"));
+  if (!counts.has(collaborationFilter)) collaborationFilter = "";
+  $("collab-roster").hidden = !ids.length;
+  keyed($("collab-roster"), ["", ...ids], id => id, filterButton, (button, id) => {
+    const [avatar, name, counter] = button.children;
+    const label = id ? agentName(id) : "全部";
+    const count = id ? counts.get(id) : state.jobs.length;
+    avatar.hidden = !id;
+    paintAvatar(avatar, id, id === "demo-builder" ? "✎" : id === "demo-reviewer" || id === "local-check" ? "✓" : label[0]);
+    put(name, label);
+    put(counter, count);
+    button.setAttribute("aria-label", label + "，" + count + " 项任务");
+    button.setAttribute("aria-pressed", String(collaborationFilter === id));
+  });
+  const jobs = collaborationFilter ? state.jobs.filter(job => jobParticipants(job).includes(collaborationFilter)) : state.jobs;
+  keyed($("collab-list"), jobs, job => job.id, collaborationRow, updateCollaborationRow);
+  $("collab-empty").hidden = jobs.length > 0;
+  $("collab-demo").hidden = !ready || jobs.length > 0;
+  put($("collab-empty-text"), ready ? "运行一次演示，看看两个代理如何交接同一项任务。" : "正在读取协作记录…");
+  if (hadFocus && document.activeElement !== focused) {
+    const fallback = jobs.length ? $("collab-roster").firstElementChild : $("collab-demo");
+    (focused.isConnected && focused.getClientRects().length ? focused : fallback).focus({preventScroll: true});
+  }
 }
 function eventNode() {
   const li = node("li", "event");
@@ -278,23 +408,29 @@ function render() {
   });
   $("page-title").textContent = titles[page];
   document.title = titles[page] + " · Agent Relay";
-  $("stats").hidden = page !== "jobs";
-  $("job-workspace").hidden = page === "mail" || page === "usage";
+  const welcome = page === "jobs" && ready && state.jobs.length === 0;
+  $("welcome-panel").hidden = !welcome;
+  $("stats").hidden = page !== "jobs" || welcome;
+  $("job-workspace").hidden = welcome || (page !== "jobs" && page !== "approvals");
+  $("collaboration-workspace").hidden = page !== "collaboration";
   $("usage-workspace").hidden = page !== "usage";
-  $("demo").parentElement.hidden = page === "usage";
+  $("demo").parentElement.hidden = page === "usage" || welcome;
+  $("demo").hidden = page === "collaboration" && state.jobs.length === 0;
   $("mail-workspace").hidden = page !== "mail";
-  if (page === "mail") renderMail(); else if (page !== "usage") renderJobs();
+  if (page === "mail") renderMail();
+  if (page === "collaboration") renderCollaboration();
+  if (!$("job-workspace").hidden) renderJobs();
   if (dialog.open) updateOptions(false);
 }
-function gotoPage(next) {
+function gotoPage(next, recordHistory = true) {
   if (!Object.hasOwn(titles, next)) return;
   page = next;
   if (page === "usage") loadUsage();
-  if (location.hash !== "#" + next) history.replaceState(null, "", "#" + next);
+  if (recordHistory && location.hash !== "#" + next) history.pushState(null, "", "#" + next);
   render();
 }
 document.querySelectorAll("[data-page]").forEach(el => el.onclick = () => gotoPage(el.dataset.page));
-window.addEventListener("hashchange", () => gotoPage(location.hash.slice(1)));
+window.addEventListener("hashchange", () => gotoPage(location.hash.slice(1) || "jobs", false));
 $("filter").onchange = renderJobs;
 
 function updateOptions(force) {
@@ -320,7 +456,11 @@ function updateOptions(force) {
   if (reviewer.value === builder) reviewer.value = [...reviewer.options].find(o => !o.disabled)?.value || "";
   const valid = !!builder && !!reviewer.value && builder !== reviewer.value;
   $("agent-hint").hidden = !live;
-  put($("agent-hint"), valid ? "创建时将确认发送对象与账户用量。" : "请选择一个可用的编写代理与一个不同的复审方。");
+  $("connect-help").hidden = !live;
+  const needsLogin = agents.some(agent => agent.authStatus === "logged_out" && [builder, reviewer.value].includes(agent.id));
+  put($("agent-hint"), needsLogin ? "Claude Code 待登录。在项目目录运行 node claude-login.mjs 后再提交。"
+    : valid ? "提交前会请你确认接收任务的代理及账户用量。"
+    : "当前没有可用的编写与复审组合。你可以先运行本地演示，或接入本机 CLI。");
   $("submit-job").disabled = !valid || submitting;
 }
 function formError(message) {
@@ -331,12 +471,13 @@ function openDialog() {
   if (sending || dialog.open) return;
   form.reset();
   $("approval-at").hidden = true;
+  $("connect-help").open = false;
   formError("");
   updateOptions(true);
   dialog.showModal();
   fields.title.focus();
 }
-$("new-run").onclick = openDialog;
+document.querySelectorAll('[data-action="create"]').forEach(button => button.onclick = openDialog);
 $("cancel").onclick = $("close-dialog").onclick = () => { if (!submitting) dialog.close(); };
 dialog.addEventListener("cancel", e => { if (submitting) e.preventDefault(); });
 form.addEventListener("change", e => {
@@ -362,8 +503,8 @@ function applyJob(job) {
 async function createJob(payload) {
   if (sending) return;
   sending = true;
-  $("demo").disabled = true;
-  $("new-run").disabled = true;
+  const buttons = document.querySelectorAll("[data-action]");
+  buttons.forEach(button => button.disabled = true);
   try {
     const signature = JSON.stringify(payload);
     if (pendingCreate?.signature !== signature) pendingCreate = {signature, id: crypto.randomUUID()};
@@ -377,8 +518,7 @@ async function createJob(payload) {
     if (dialog.open) dialog.close();
   } finally {
     sending = false;
-    $("demo").disabled = false;
-    $("new-run").disabled = false;
+    buttons.forEach(button => button.disabled = false);
   }
 }
 function confirmLive(builder, reviewer) {
@@ -405,11 +545,12 @@ form.onsubmit = async e => {
   catch (error) { formError(error.message || "创建失败，请重试。"); }
   finally { submitting = false; updateOptions(false); }
 };
-$("demo").onclick = async () => {
+async function runDemo() {
   try {
     await createJob({title:"验收清单接力演示",brief:"为登录功能编写三条验收标准，交给复审代理检查，并提交本地验收。",mode:"demo",builder:"demo-builder",reviewer:"demo-reviewer",approval:true});
   } catch (error) { notify(error.message || "演示启动失败。",true); }
-};
+}
+document.querySelectorAll('[data-action="demo"]').forEach(button => button.onclick = runDemo);
 async function decide(action) {
   const id = selected;
   const job = state.jobs.find(j => String(j.id) === id);
