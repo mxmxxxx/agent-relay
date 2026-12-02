@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -9,6 +9,18 @@ import { enroll, inspectCard, publicCard } from './code-projects.mjs';
 import { codeService, modelMatchesBuilder } from './code-service.mjs';
 import { runDispatch } from './dispatch.mjs';
 import { createEngine } from './engine.mjs';
+
+test('the checkout CLI and a linked personal skill both run from an unrelated project', async t => {
+  const cwd = await mkdtemp(path.join(tmpdir(), 'relay-skill-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const installed = path.join(cwd, 'agent-relay');
+  await symlink(path.join(import.meta.dirname, 'skills', 'agent-relay'), installed,
+    process.platform === 'win32' ? 'junction' : 'dir');
+  const help = cli => execFileSync(process.execPath, [cli, '--help'], { cwd, encoding: 'utf8' });
+  const fromSkill = help(path.join(installed, 'scripts', 'dispatch.mjs'));
+  assert.match(fromSkill, /task <builder> <reviewer>/);
+  assert.equal(help(path.join(import.meta.dirname, 'dispatch.mjs')), fromSkill);
+});
 
 test('Grok Bot dispatches both general tasks and Antigravity worktree cards end-to-end via dispatch.mjs', async t => {
   const folder = await mkdtemp(path.join(tmpdir(), 'relay-grok-dispatch-'));

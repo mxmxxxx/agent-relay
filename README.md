@@ -20,6 +20,21 @@ npm start
 2. 打开[协作视图](http://127.0.0.1:4317/#collaboration)，点进「验收清单接力演示」。圆形节点表示参与者，箭头标出交接和退修方向。点一个节点即可只读它发出或收到的内容，点「全部记录」恢复。勾选「显示调度事件」还可查看启动、审批等记录。这一页的地址可以收藏，稍后在同一个本机工作区打开。
 3. 任务进入「待本地验收」后，点「前往工作台审批」再「批准验收」。工作台会把这项任务标为「已完成」，刷新页面仍可查看记录。
 
+## 从 Codex 对话派工
+
+[Agent Relay 技能](skills/agent-relay/SKILL.md)可以从其他项目的 Codex 对话调用本机工作台。服务启动后，将整个 `skills/agent-relay` 目录安装到个人技能目录。在 macOS 或 Linux 上，也可以从仓库根目录链接它，以便随仓库更新。
+
+```sh
+mkdir -p "$HOME/.agents/skills"
+ln -s "$PWD/skills/agent-relay" "$HOME/.agents/skills/agent-relay"
+```
+
+可以在 Codex 新对话中这样派工。
+
+> $agent-relay 把接口方案交给 Codex 起草、Claude 复审，同时让 Antigravity 起草验收用例、Codex 复审。先给我预览，两项都由我最终批准。
+
+确认执行后，每项任务都有独立的协作视图链接。一个 Relay 实例最多同时执行两项任务，每项任务内部依次起草、复审。
+
 ## 接入你自己的 agent
 
 在同一台电脑安装并登录需要的 CLI，然后用 `npm start` 启动 Relay。如果服务已经启动后才安装 CLI，或先前使用了 `--demo-only`，可按 Ctrl+C 停止后重新启动。另开终端，在 Relay 目录查看本机执行器和可用状态。
