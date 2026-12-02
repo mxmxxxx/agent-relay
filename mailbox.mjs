@@ -130,6 +130,13 @@ export function createMailbox({root, dataDir, onChange, grok={}, fetchImpl=fetch
       } catch { /* A missing folder can appear while the application is open. */ }
     }
   }
-  if (root) { attach(); scan(); sweep=setInterval(()=>{attach();scan();},15000); sweep.unref(); }
+  if (root) {
+    attach();
+    scan();
+    // A file can arrive after the baseline but before the OS starts delivering watch events.
+    scheduleScan();
+    sweep=setInterval(()=>{attach();scan();},15000);
+    sweep.unref();
+  }
   return {state,close(){closed=true;clearTimeout(timer);clearInterval(sweep);for(const w of watchers.values()) w.close();}};
 }

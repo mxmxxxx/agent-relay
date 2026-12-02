@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -69,6 +71,18 @@ async function until(check) {
 
 const delivery = (box, id) => box.state().grok.deliveries.find(d => d.id === id);
 const waitStatus = (box, id, status) => until(() => delivery(box, id)?.status === status);
+
+test('a letter written just after startup is delivered even if its first watch event is lost', async t => {
+  t.mock.method(fs, 'watch', () => Object.assign(new EventEmitter(), {close() {}}));
+  const f = fixture(t);
+  f.letter('to-grok/0001');
+  let sent = 0;
+  const box = f.open(async () => { sent++; return new Response(null, {status:200}); });
+  f.letter('to-grok/0002');
+  await waitStatus(box, 'to-grok/0002', 'accepted');
+  assert.equal(delivery(box, 'to-grok/0001'), undefined);
+  assert.equal(sent, 1);
+});
 
 test('watches both directories, ignores historical and FYI letters, sends only minimal metadata', async t => {
   const f = fixture(t);
