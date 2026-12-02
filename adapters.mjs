@@ -74,11 +74,14 @@ async function installed(id, configured, workspace) {
     if (id === 'codex') locations.push(path.join('/Applications/Codex.app/Contents/Resources', name));
     if (id === 'claude') locations.push(path.join(homedir(), '.claude', 'local', name));
   }
+  const cwd = process.cwd();
+  const protectCwd = !inside(cwd, homedir());
+  const projectRoot = await realpath(workspace).catch(() => workspace);
   for (const candidate of locations) {
     if (!path.isAbsolute(candidate) || (isWindows && !/^[a-z]:[\\/]/i.test(candidate)) || path.basename(candidate).toLowerCase() !== name) continue;
     try {
       const resolved = await realpath(candidate);
-      if (inside(workspace, resolved) || inside(process.cwd(), resolved) || !(await stat(resolved)).isFile()) continue;
+      if (inside(projectRoot, resolved) || (protectCwd && inside(cwd, resolved)) || !(await stat(resolved)).isFile()) continue;
       if (isWindows && path.extname(resolved).toLowerCase() !== '.exe') continue;
       await access(resolved, constants.X_OK);
       return resolved;
@@ -277,12 +280,15 @@ async function codexStep(executable, features, input, stage, signal) {
   return parseVendorOutput('codex', stage, output);
 }
 
-async function claudeStep(executable, input, stage, signal) {
+async function claudeStep(executable, input, stage, signal, model) {
   const args = ['--print', '--safe-mode', '--tools', '', '--disallowedTools', '*', '--strict-mcp-config',
     '--disable-slash-commands', '--no-chrome', '--no-session-persistence', '--output-format', 'json',
     '--system-prompt', instructions(stage)];
-  const output = await inScratch(cwd => call(executable, args, JSON.stringify(input), { cwd, signal, vendor: 'claude' }));
-  return parseVendorOutput('claude', stage, output);
+  if (model) args.push('--model',model);
+  const output = await inScratch(cwd => call(executable, args, JSON.stringify(input), {
+    cwd, signal, vendor:'claude', ...(model ? {timeout:600_000} : {}),
+  }));
+  return parseVendorOutput('claude', stage, output, MAX_RESULT, model);
 }
 
 const ANTIGRAVITY_MODELS = new Map([
@@ -370,13 +376,22 @@ async function runAntigravityWorktree({ executable, capability, worktree, model 
   return parseVendorOutput('antigravity', 'build', output, 250_000);
 }
 
-export function parseVendorOutput(id, stage, output, maxResult = MAX_RESULT) {
+export function parseVendorOutput(id, stage, output, maxResult = MAX_RESULT, expectedModel) {
+  let actualModel;
   let text = output.trim();
   if (id === 'claude') {
     let response;
     try { response = JSON.parse(text); } catch {}
     if (response?.is_error || response?.subtype !== 'success' || typeof response?.result !== 'string')
       throw new Error('Claude 未返回完整的文本成果，请检查本机登录、额度与服务状态。');
+    if (expectedModel) {
+      const usage = response.modelUsage;
+      const models = usage && typeof usage === 'object' && !Array.isArray(usage) ? Object.keys(usage) : [];
+      if (response.type !== 'result' || response.is_error !== false || models.length !== 1 || models[0] !== expectedModel) {
+        throw new Error('Claude 回执未能唯一确认所选模型 ' + expectedModel + '，已停止本次审核。');
+      }
+      actualModel = models[0];
+    }
     text = response.result.trim();
   }
   if (id === 'antigravity') {
@@ -391,7 +406,9 @@ export function parseVendorOutput(id, stage, output, maxResult = MAX_RESULT) {
     text = result.response.trim();
   }
   if (!text || text.length > maxResult) throw new Error('最终文本为空或超出单次成果上限。');
-  return stage === 'build' ? { text } : reviewResponse(text);
+  if (stage === 'build') return {text};
+  const review = reviewResponse(text);
+  return actualModel ? {...review,actualModel} : review;
 }
 
 export async function createAdapters({ workspace, liveEnabled = false, executablePaths = {} } = {}) {
@@ -473,7 +490,7 @@ export async function createAdapters({ workspace, liveEnabled = false, executabl
     if (!selected?.available || !selected.roles.includes(stage)) throw new Error('所选执行器无法承担这个阶段。');
     const demo = id === 'demo-builder' || id === 'demo-reviewer';
     if ((job.mode === 'demo') !== demo || (!demo && !liveEnabled)) throw new Error('所选执行器不适用于本任务的执行模式。');
-    const input = context(job);
+    const input = job.directReview ? {title:job.title, brief:'审核随附的原稿，提出具体修改意见。', draft:job.brief} : context(job);
     if (demo) {
       const output = await inScratch(cwd => call(process.execPath, [worker, stage], JSON.stringify(input), { cwd, signal, timeout: 10_000 }));
       return stage === 'build' ? { text: output } : reviewResponse(output);
@@ -488,7 +505,7 @@ export async function createAdapters({ workspace, liveEnabled = false, executabl
         selected.authStatus = auth;
         selected.detail = claudeDetail(auth);
       });
-      return claudeStep(found.claude, input, stage, signal);
+      return claudeStep(found.claude, input, stage, signal, job.directReview?.model);
     }
     if (id === 'antigravity') return antigravityStep(found.antigravity, agyCapability, input, stage, signal);
     throw new Error('该执行器尚未接通。');

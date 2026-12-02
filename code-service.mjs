@@ -49,9 +49,9 @@ export function codeService({dataDir,adapters,liveEnabled}) {
     if(!builderReady || !reviewerAgent?.available || !adapters.codeBuild || !adapters.codeReview) {
       throw fail(503,'本机 '+builder+' 或 '+reviewer+' 适配器不可用。');
     }
+    const dataRoot=await realpath(path.resolve(dataDir)).catch(()=>path.resolve(dataDir));
     const concurrent=earlier();
     if(concurrent) return duplicate(concurrent);
-    const dataRoot=await realpath(path.resolve(dataDir)).catch(()=>path.resolve(dataDir));
     const work={project,card,model,seat,branch:c.branch,repo:c.repo,baseCommit:c.baseCommit,
       allowedPaths:c.allowedPaths,cardFile:c.cardFile,worktree:path.join(dataRoot,'worktrees',project,card)};
     return engine.create({title:c.title,brief:c.body,mode:'live',builder,reviewer,approval:false,

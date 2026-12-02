@@ -415,3 +415,11 @@ input[type=radio],input[type=checkbox] {accent-color:#3a2864}
   .rail nav button::before {width:16px;height:16px}
   .rail .nav-count {position:absolute;top:1px;right:2px;background:var(--dark);color:white}
 }
+
+.task-problem {margin:0 0 16px;padding:12px 16px;color:#703a29;background:#fff1e9;border:1px solid #eac9bb;border-radius:7px}
+.task-problem p,#recovery-detail {margin:4px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:12em;overflow:auto}
+.task-problem p:empty,#recovery-detail:empty {display:none}
+#recovery>div {min-width:0}
+
+#room-decision .decision {margin:0 0 16px}
+@media (pointer:coarse) { .am-reset,.collab-filter {min-height:44px} }

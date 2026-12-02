@@ -1,6 +1,6 @@
 const labels = new Map(Object.entries({
-  created: "任务简报", build_started: "开始编写", build_result: "编写结果",
-  review_started: "开始复审", review_revise: "退回修改", review_passed: "复审通过",
+  created: "提交内容", build_started: "开始编写", build_result: "编写结果",
+  external_review_recorded: "外部审核回执 · 登记时间", review_started: "开始复审", review_revise: "退回修改", review_passed: "复审通过",
   approval_requested: "请求本地审批", handoff_approved: "已批准交接", codex_thread: "关联 Codex 对话",
   completed: "任务完成", rejected: "本地驳回", failed: "执行失败", interrupted: "执行中断", retried: "重新执行",
   queued: "进入队列", dispatch: "分派", handoff: "交接", draft: "草稿", build: "编写",
@@ -8,12 +8,47 @@ const labels = new Map(Object.entries({
   decision: "本地决定", approved: "已批准", error: "错误", retry: "重试"
 }));
 const kinds = new Map(Object.entries({
-  created: "brief", build_result: "draft", draft: "draft", review_revise: "review",
+  external_review_recorded: "review", created: "brief", build_result: "draft", draft: "draft", review_revise: "review",
   review_passed: "review", revise: "review", pass: "review"
 }));
 const dateFormat = new Intl.DateTimeFormat("zh-CN", {
   year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false
 });
+
+export function eventLabel(type) {
+  return labels.get(type) || type || "历史记录";
+}
+
+// Localize only messages emitted by the scheduler with the matching type and author.
+// The stored receipt and all free-form agent responses are kept verbatim.
+const schedulerMessages = [
+  ["build_started", "system", "Build started.", "编写已开始。"],
+  ["review_started", "system", "Review started.", "复审已开始。"],
+  ["approval_requested", "system", "Build ready. Approve the handoff before review starts.", "草稿已就绪，等待你批准交给审阅者。"],
+  ["approval_requested", "system", "Review passed. Awaiting your decision.", "复审已通过，等待你验收。"],
+  ["completed", "system", "Review passed. Job completed.", "复审已通过，任务已完成。"],
+  ["interrupted", "system", "Execution stopped. Check the last stage before retrying.", "执行已中断。请核对上一次执行结果，再决定是否重试。"],
+  ["completed", "human", "Approved by operator.", "已由本机用户批准。"],
+  ["rejected", "human", "Rejected by operator.", "已由本机用户驳回。"],
+  ["handoff_approved", "human", "Operator approved the handoff to the reviewer.", "本机用户已批准交接给审阅者。"],
+  ["retried", "human", "Operator requested retry of the build stage.", "本机用户已请求重试编写。"],
+  ["retried", "human", "Operator requested retry of the review stage.", "本机用户已请求重试复审。"]
+];
+
+export function eventBody({type, from, text}) {
+  if (typeof text !== "string") return text == null ? "" : JSON.stringify(text, null, 2);
+  const rule = schedulerMessages.find(([kind, actor, source]) => kind === type && actor === from && source === text);
+  if (rule) return rule[3];
+  if (type === "failed" && from === "system") {
+    const limit = /^Review requested changes\. Revision limit reached \(([012])\)\.$/.exec(text);
+    if (limit?.[0] === text) return "审阅者要求修改，已达到返工上限（" + limit[1] + " 次）。";
+  }
+  if (type === "codex_thread" && from === "codex") {
+    const thread = /^Codex thread: ([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.exec(text);
+    if (thread?.[0] === text && text.startsWith("Codex thread: ")) return "Codex 对话编号为 " + thread[1];
+  }
+  return text;
+}
 
 export function handoffHistory(job, selectedAgent = null, includeStatus = true) {
   const entries = [];
@@ -40,7 +75,7 @@ export function handoffHistory(job, selectedAgent = null, includeStatus = true) 
     }
     const timestamp = typeof at === "string" || typeof at === "number" ? new Date(at).getTime() : NaN;
     entries.push({
-      key, type, from, to, at, timestamp, kind, label: labels.get(type) || type || "历史记录", text: body
+      key, type, from, to, at, timestamp, kind, label: eventLabel(type), text: body
     });
   });
   // Stable sort keeps simultaneous events in their recorded order. Undated legacy records stay together.
@@ -142,7 +177,7 @@ export function renderHandoffLog(container, job, agentName, selectedAgent = null
       time.removeAttribute("datetime");
       put(time, "时间未知");
     }
-    renderBody(body, entry.text);
+    renderBody(body, eventBody(entry));
     if (view.list.children[index] !== row) view.list.insertBefore(row, view.list.children[index] || null);
   });
   previous.forEach(row => row.remove());

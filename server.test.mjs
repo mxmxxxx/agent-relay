@@ -100,6 +100,40 @@ test('a known logged-out reviewer blocks new live work before the builder runs',
   const repeated=await submit();
   assert.equal(repeated.status,201);
   assert.equal((await repeated.json()).job.id,job.id);
+  reviewer.available=false;
+  assert.equal((await (await submit()).json()).job.id,job.id);
+  const conflict=await fetch(app.url+'/api/jobs',{method:'POST',headers:{'Content-Type':'application/json','X-Relay-Action':'1'},
+    body:JSON.stringify({...spec,title:'Changed brief'})});
+  assert.equal(conflict.status,409);
+
+});
+
+test('demo-only restart keeps live handoffs pending while allowing final acceptance and idempotent replay', async t => {
+  const dir=await mkdtemp(path.join(tmpdir(),'relay-restart-approval-'));
+  const roles=[{id:'codex',available:true,roles:['build']},{id:'claude',available:true,roles:['review']}];
+  let calls = 0;
+  const adapters={agents:roles, runStep:async ({stage})=>{
+    calls++;
+    return stage==='build' ? {text:'Draft'} : {text:'Reviewed',verdict:'pass'};
+  }};
+  let app=await launch({port:0,dataDir:dir,adapters});
+  t.after(async()=>{await app.close();await rm(dir,{recursive:true,force:true});});
+  const post=(route,body)=>fetch(app.url+route,{method:'POST',headers:{'Content-Type':'application/json','X-Relay-Action':'1'},body:JSON.stringify(body)});
+  const spec={mode:'live',liveConsent:true,builder:'codex',reviewer:'claude',title:'Handoff',brief:'Draft',approval:true,approvalAt:'handoff',
+    requestId:'b9b24cbd-0bb5-4dba-a407-266d898f539c'};
+  const handoff=(await (await post('/api/jobs',spec)).json()).job;
+  const final=(await (await post('/api/jobs',{...spec,approvalAt:'finish',requestId:undefined})).json()).job;
+  await app.close();
+  app=await launch({port:0,dataDir:dir,liveEnabled:false,adapters});
+  assert.equal((await (await post('/api/jobs',spec)).json()).job.id,handoff.id);
+  const decide=(job,action)=>post('/api/jobs/'+job.id+'/decision',{action});
+  assert.equal((await decide(handoff,'approve')).status,403);
+  const held=(await (await fetch(app.url+'/api/jobs/'+handoff.id)).json()).job;
+  assert.equal(held.status,'awaiting_approval');
+  assert.equal(held.handoffApproved,false);
+  assert.equal((await (await decide(final,'approve')).json()).job.status,'completed');
+  assert.equal((await (await decide(handoff,'reject')).json()).job.status,'rejected');
+  assert.equal(calls,3);
 });
 
 test('concurrent agent refreshes share a probe and switch future stages without interrupting a running worker', {timeout:10000}, async t => {

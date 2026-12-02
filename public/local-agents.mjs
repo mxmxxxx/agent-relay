@@ -2,7 +2,7 @@ import {loginInstruction} from './agent-login.mjs';
 
 const roleNames = {build:'编写', review:'复审'};
 const vendors = new Set(['codex', 'claude', 'antigravity']);
-const date = new Intl.DateTimeFormat('zh-CN', {month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
+const date = new Intl.DateTimeFormat('zh-CN', {year:'numeric',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -17,7 +17,7 @@ function dateText(timestamp) {
 }
 
 function stateBadge(agent, liveEnabled) {
-  if (agent.id === 'grokbot') return agent.contactVerifiedAt ? ['ok', '回执已验证'] : ['idle', '待验证回执'];
+  if (agent.id === 'grokbot') return ['idle', '派工席位'];
   if (agent.installed === false) return ['idle', '未检测到 CLI'];
   if (agent.compatible === false) return ['warn', 'CLI 不兼容'];
   if (liveEnabled === false && !agent.id.startsWith('demo-')) return ['idle', '真实调用已关闭'];
@@ -27,16 +27,28 @@ function stateBadge(agent, liveEnabled) {
 }
 
 function agentSummary(agent, badge) {
-  if (agent.id === 'grokbot') {
-    const verified = dateText(agent.contactVerifiedAt);
-    return verified ? '派工席位 · 最近验证 ' + verified : '派工席位 · 等待来自 Bot 对话的测试回执';
-  }
   const roles = (agent.roles || []).map(role => roleNames[role] || role).join(' / ');
   if (agent.id.startsWith('demo-')) return '演示流程 · ' + roles;
   if (agent.id === 'local-check') return '规则复审 · 检查文本长度和 Markdown 围栏';
   if (agent.installed === false) return roles;
   const auth = agent.authStatus === 'logged_in' ? '已登录' : agent.authStatus === 'logged_out' ? '待登录' : '登录状态未验证';
   return [roles,auth !== badge && auth].filter(Boolean).join(' · ');
+}
+
+export function latestGrokDispatch(jobs) {
+  let latest = null;
+  let latestTime = -Infinity;
+  for (const job of jobs) {
+    if (job.mode !== 'live' || job.externalReview) continue;
+    const seat = job.work?.seat ?? job.seat;
+    if (typeof seat !== 'string' || seat.toLowerCase() !== 'grokbot') continue;
+    const time = Date.parse(job.createdAt);
+    if (time > latestTime) {
+      latest = job;
+      latestTime = time;
+    }
+  }
+  return latest;
 }
 
 // Move existing rows rather than replacing their buttons or open disclosures on every SSE snapshot.
@@ -102,12 +114,13 @@ export function createLocalAgents(root, {refresh, openTask, paintAvatar}) {
     }
   };
 
-  function agentRow() {
+  function agentRow(agent) {
     const row = el('li','la-agent');
     const avatar = el('span','la-avatar');
     avatar.setAttribute('aria-hidden','true');
     const info = el('div','la-info');
     info.append(el('strong','la-name'),el('p','la-meta'));
+    if (agent.id === 'grokbot') info.append(el('p','la-meta'),el('a','la-meta'));
     const details = el('details','la-details');
     details.append(el('summary','','检测详情'),el('p',''));
     row.append(avatar,info,el('span','la-badge'),details);
@@ -156,10 +169,29 @@ export function createLocalAgents(root, {refresh, openTask, paintAvatar}) {
         paintAvatar(avatar,agent.id,fallback);
         info.firstElementChild.textContent = name;
         const [kind, label] = stateBadge(agent,state.liveEnabled);
-        info.lastElementChild.textContent = agentSummary(agent,label);
+        if (agent.id === 'grokbot') {
+          const verified = dateText(agent.contactVerifiedAt);
+          info.children[1].textContent = verified ? '连通测试回执 · ' + verified + ' 已确认' : '连通测试回执 · 尚未确认';
+          const job = latestGrokDispatch(jobs);
+          info.children[2].textContent = job ? '最近一次真实派工 · ' + dateText(job.createdAt) : '最近一次真实派工 · 暂无记录';
+          const link = info.children[3];
+          link.hidden = !job;
+          if (job) {
+            link.href = '#collaboration/' + encodeURIComponent(job.id);
+            link.textContent = job.title || '查看协作任务';
+          } else {
+            link.removeAttribute('href');
+            link.textContent = '';
+          }
+        } else {
+          info.children[1].textContent = agentSummary(agent,label);
+        }
         badge.dataset.kind = kind;
         badge.textContent = label;
-        details.lastElementChild.textContent = agent.authStatus === 'logged_out' ? loginInstruction(agent) : agent.detail || '';
+        const detail = agent.authStatus === 'logged_out' ? loginInstruction(agent) : agent.detail || '';
+        const modelNote = agent.id === 'claude' ? '直接审核支持指定 Claude 模型；任务回执显示实际使用的模型。' :
+          vendors.has(agent.id) ? '普通文本任务使用本机 CLI 的默认模型。' : '';
+        details.lastElementChild.textContent = [detail, modelNote].filter(Boolean).join(' ');
         details.hidden = !details.lastElementChild.textContent;
       });
       group.empty.hidden = items.length > 0;

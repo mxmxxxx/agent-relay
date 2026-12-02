@@ -27,6 +27,14 @@ node server.mjs
 
 服务启动后，可在[任务工作台](http://127.0.0.1:4317/#jobs)查看派工进度。如果启动时使用 `--port 4320`，请在运行派工命令的终端设置 `RELAY_PORT=4320`。
 
+## 从 Bot 对话验证设备连接
+
+1. 在合符项目目录另开终端，运行 `node grok-contact.mjs new`，复制它打印的 nonce。若服务使用自定义数据目录，先将 `RELAY_DATA_DIR` 设为与服务相同的绝对路径。
+2. 在 Grok Bot 对话里让 Bot 使用已绑定的这台电脑读取 `http://127.0.0.1:4317/contact/<nonce>`，把 `receipt` 字段的完整值回复到对话。将路径中的 `<nonce>` 换成上一步输出的值；端口换成实际服务端口。连通测试有效期为一小时。
+3. 在刚才的终端运行 `node grok-contact.mjs confirm <nonce> <receipt>`，把两个占位符换成实际值。确认后，在[本机代理](http://127.0.0.1:4317/workbench#agents)点「重新检测」，查看「连通测试回执」的确认时间。也可以用 `node grok-contact.mjs status` 查看 `verifiedAt`。
+
+同一页的「最近一次真实派工」显示 `grokbot` 席位创建的最近一项真实任务，点标题可查看交接过程。打开测试链接只会发出连通回执；提交演示任务也不会更新真实派工日期。
+
 ## 在本机终端验证
 
 先查看本机已就绪的执行器、已登记项目与可用代码模型：

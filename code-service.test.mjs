@@ -122,11 +122,20 @@ test('HTTP code dispatch gates a ready card, reuses its thread, and resumes revi
   }
   assert.deepEqual((await request('/api/state')).data.jobs,[]);
 
-  const submissions = await Promise.all([post(spec), post(spec), post(spec)]);
-  for (const result of submissions) assert.equal(result.status,201,JSON.stringify(result.data));
-  const jobId = submissions[0].data.job.id;
-  assert.deepEqual(submissions.map(r=>r.data.job.id),[jobId,jobId,jobId]);
-  assert.equal((await post({...spec,seat:'another-dispatcher'})).status,409);
+  const seats=['grok-helper','grok-helper','another-dispatcher','another-dispatcher'];
+  const submissions=await Promise.all(seats.map(seat=>post({...spec,seat})));
+  const accepted=submissions.find(r=>r.status===201);
+  assert.ok(accepted,'one seat must claim the card');
+  const jobId=accepted.data.job.id;
+  spec.seat=accepted.data.job.work.seat;
+  submissions.forEach((r,i)=>{
+    if(seats[i]===spec.seat) {
+      assert.equal(r.status,201);
+      assert.equal(r.data.job.id,jobId);
+    } else {
+      assert.equal(r.status,409);
+    }
+  });
   const first = await waitFor(jobId,j => j.status === 'reviewing' && reviews.length===1);
   assert.equal(first.codexThreadId,threadId);
   assert.equal(first.events.filter(e=>e.type==='codex_thread').length,1);

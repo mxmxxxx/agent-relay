@@ -1,4 +1,4 @@
-const roleLabels = {dispatch: '派工', build: '编写', review: '复审'};
+const roleLabels = {dispatch: '派工', build: '编写', review: '复审', recipient:'登记方', source:'外部审核方', requester:'送审方'};
 
 function element(tag, className, text) {
   const result = document.createElement(tag);
@@ -38,6 +38,7 @@ export function createAgentMap(root, {agentName, paintAvatar, stageProgress, onS
   const board = element('div', 'am-board');
   const tools = element('div', 'am-tools');
   const filterStatus = element('span', 'am-filter-status');
+  filterStatus.setAttribute('role', 'status');
   const reset = element('button', 'am-reset', '全部记录');
   reset.type = 'button';
   reset.onclick = () => onSelect('');
@@ -55,7 +56,9 @@ export function createAgentMap(root, {agentName, paintAvatar, stageProgress, onS
     const events = job.events || [];
     const eventTypes = new Set(events.map(event => event.type));
     const dispatch = job.work?.seat || job.seat;
-    const ids = [job.builder, job.reviewer].filter(Boolean);
+    const imported = job.kind === 'external_review';
+    const direct = Boolean(job.directReview);
+    const ids = imported ? [job.reviewer, dispatch] : [job.builder, job.reviewer].filter(Boolean);
     if (dispatch && !ids.includes(dispatch)) ids.unshift(dispatch);
     const order = [...new Set(ids)];
     const filter = order.includes(selectedAgent) ? selectedAgent : '';
@@ -64,8 +67,12 @@ export function createAgentMap(root, {agentName, paintAvatar, stageProgress, onS
     const sent = events.some(event => event.type === 'build_result' && event.to === job.reviewer) ||
       eventTypes.has('handoff_approved') || eventTypes.has('review_started') || eventTypes.has('review_passed');
     const dispatchBack = dispatch && dispatch === job.reviewer && dispatch !== job.builder;
-    const reverse = [dispatchBack && '派工', requests && ('退修 ' + requests + ' 次')].filter(Boolean).join(' · ');
-    filterStatus.textContent = filter ? agentName(filter) + ' 的记录' : order.length + ' 位参与者';
+    const directFeedback = direct && events.some(e => ['review_revise','review_passed'].includes(e.type) &&
+      e.from === job.reviewer && e.to === dispatch);
+    const reverse = direct ? (directFeedback ? '审核意见' : '') :
+      [dispatchBack && '派工', requests && ('退修 ' + requests + ' 次')].filter(Boolean).join(' · ');
+    const label = filter ? agentName(filter) + ' 的记录' : order.length + ' 位参与者';
+    if (filterStatus.textContent !== label) filterStatus.textContent = label;
     reset.setAttribute('aria-pressed', String(!filter));
     scene.classList.toggle('am-has-return', !!reverse);
     for (const [id, seat] of seats) {
@@ -83,12 +90,14 @@ export function createAgentMap(root, {agentName, paintAvatar, stageProgress, onS
       }
       if (scene.children[index] !== seat.slot) scene.insertBefore(seat.slot, scene.children[index] || null);
       const roles = [];
-      if (id === dispatch) roles.push('dispatch');
+      if (id === dispatch) roles.push(imported ? 'recipient' : direct ? 'requester' : 'dispatch');
       if (id === job.builder) roles.push('build');
-      if (id === job.reviewer) roles.push('review');
+      if (id === job.reviewer) roles.push(imported ? 'source' : 'review');
       const primary = roles.at(-1);
       const name = agentName(id);
-      const [phase, status] = primary === 'dispatch' ? ['done', '已派工'] : stageProgress(job, primary, eventTypes);
+      const [phase, status] = imported ? ['done', id === dispatch ? '已登记' : job.externalReview.model] :
+        primary === 'requester' ? ['done', '已送审'] :
+        primary === 'dispatch' ? ['done', '已派工'] : stageProgress(job, primary, eventTypes);
       seat.button.dataset.role = primary;
       seat.button.dataset.phase = phase;
       seat.button.setAttribute('aria-pressed', String(id === filter));
@@ -101,10 +110,20 @@ export function createAgentMap(root, {agentName, paintAvatar, stageProgress, onS
 
       const nextId = order[index + 1];
       const reviewEdge = id === job.builder && nextId === job.reviewer;
-      const caption = reviewEdge ? (sent ? '已交接' : '待交接') : id === dispatch && nextId === job.builder ? '派工' : '';
+      let caption = '';
+      const directEdge = direct && id === dispatch && nextId === job.reviewer;
+      if (directEdge) {
+        caption = '送审原稿';
+      } else if (imported) {
+        if (id === job.reviewer && nextId === dispatch) caption = '审核回执';
+      } else if (reviewEdge) {
+        caption = sent ? '已交接' : '待交接';
+      } else if (id === dispatch && nextId === job.builder) {
+        caption = '派工';
+      }
       seat.forward.classList.toggle('am-pending', reviewEdge && !sent);
       labelEdge(seat.forward, caption, name, nextId && agentName(nextId));
-      labelEdge(seat.backward, reviewEdge && reverse, nextId && agentName(nextId), name);
+      labelEdge(seat.backward, (reviewEdge || directEdge) && reverse, nextId && agentName(nextId), name);
     });
   }
   return {update};

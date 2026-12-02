@@ -144,15 +144,26 @@ test('Grok Bot dispatches both general tasks and Antigravity worktree cards end-
   assert.equal(previewTask.selection.seat, 'grokbot');
   assert.equal(engine.list().length, 0);
 
+  const preview = args => runDispatch(['task','antigravity','claude','审核',...args],{fetchImpl});
+  assert.equal((await preview(['- 第一项\n- 第二项'])).data.selection.briefLength,'- 第一项\n- 第二项'.length);
+  assert.equal((await preview(['--','--literal brief'])).data.selection.briefLength,'--literal brief'.length);
+  await assert.rejects(preview(['brief','--lvie']), /未知的 task 选项 --lvie/);
+  const reviewerAgent=adapters.agents.find(a=>a.id==='claude');
+  reviewerAgent.authStatus='logged_out';
+  await assert.rejects(preview(['brief']), /待登录/);
+  reviewerAgent.authStatus='logged_in';
+
   const liveTask = (await runDispatch(
     ['task', 'antigravity', 'claude', '设计缓存键规范', '-', 'grokbot', '--live'],
     { fetchImpl, stdin: Readable.from(['给出接口缓存键与失效规则。\n']) }
   )).data;
   // Duplicate submission with identical payload deduplicates to the same job ID
+  reviewerAgent.available=false;
   const duplicateTask = (await runDispatch(
     ['task', 'antigravity', 'claude', '设计缓存键规范', '给出接口缓存键与失效规则。', 'grokbot', '--live'],
     { fetchImpl }
   )).data;
+  reviewerAgent.available=true;
   assert.equal(duplicateTask.job.id, liveTask.job.id);
 
   const finishedTask = (await runDispatch(['wait', liveTask.job.id, '10'], { fetchImpl })).data.job;

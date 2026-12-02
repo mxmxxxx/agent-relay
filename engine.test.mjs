@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -178,6 +178,35 @@ test('zero revisions allows exactly one build and one review on a live run', asy
   assert.deepEqual(calls, ['build', 'review']);
   assert.equal(failed.maxRevisions, 0);
   assert.equal(failed.revision, 0);
+  assert.equal(failed.nextStage, null);
+  assert.equal(failed.failureReason, 'revision_limit');
+  assert.throws(() => engine.retry(job.id), {status:409});
+  engine.close();
+  // Older files recorded the review stage without an explicit terminal reason.
+  const legacy = {...failed, nextStage:'review'};
+  delete legacy.failureReason;
+  writeFileSync(join(f.dir, 'jobs', job.id + '.json'), JSON.stringify(legacy));
+  const reopened = f.open(success);
+  assert.equal(reopened.get(job.id).failureReason, 'revision_limit');
+  assert.throws(() => reopened.retry(job.id), {status:409});
+});
+
+test('code dispatch identity includes the selected model and seat and allows review of a manually edited worktree', async t => {
+  const f = fixture(t);
+  let reviews = 0;
+  const engine = f.open(({stage}) => stage === 'build' ? {text:'Draft'} :
+    {text:'Review', verdict: ++reviews === 1 ? 'revise' : 'pass'});
+  const spec = {...sample, requestId:'3acab257-ae42-4f86-a73c-228da6630d2b', maxRevisions:0};
+  const work = {project:'project', card:'card', model:'a', seat:'one'};
+  const job = engine.create(spec,work);
+  assert.equal(engine.create(spec,{...work}).id, job.id);
+  for (const conflict of [{model:'b'},{seat:'two'}]) {
+    assert.throws(() => engine.create(spec,{...work,...conflict}), {status:409});
+  }
+  const failed = await atStatus(engine, job.id, 'failed');
+  assert.equal(failed.nextStage, 'review');
+  engine.retry(job.id);
+  await atStatus(engine, job.id, 'completed');
 });
 
 test('explicit UUID deduplicates create across restart and rejects conflicting reuse', async t => {

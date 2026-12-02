@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { copyFile, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { createAdapters, codexArguments, parseVendorOutput, parseCodexAuthStatus, parseClaudeAuthStatus, checkClaudeBeforeStep,
   antigravityCapabilities, antigravityInvocation, antigravityWorktreeCapabilities, antigravityCodeModels,
   antigravityWorktreeInvocation } from './adapters.mjs';
@@ -170,4 +173,36 @@ test('Antigravity worktree build requires sandbox plus an explicit edit mode and
   const proRun = antigravityWorktreeInvocation(cap, { prompt: 'Implement card', model: 'antigravity-pro' });
   assert.equal(proRun.args[proRun.args.indexOf('--model') + 1], 'gemini-4-carbon-high');
   assert.throws(() => antigravityWorktreeInvocation(cap, { prompt: 'Implement card', model: 'gpt-5-codex' }), /模型/);
+});
+
+test('starting from home or the filesystem root finds a user-installed CLI but excludes project executables', async t => {
+  const home = await realpath(await mkdtemp(path.join(tmpdir(), 'relay-cli-home-')));
+  t.after(() => rm(home, {recursive:true, force:true}));
+  const project = path.join(home, 'project');
+  const bin = path.join(home, '.local', 'bin');
+  await Promise.all([mkdir(project), mkdir(bin, {recursive:true})]);
+  const binaryName = process.platform === 'win32' ? 'agy.exe' : 'agy';
+  for (const folder of [bin, project]) {
+    const file = path.join(folder, binaryName);
+    if (process.platform === 'win32') await copyFile(process.execPath, file);
+    else await writeFile(file, '#!/bin/sh\necho "--mode plan --sandbox --output-format json --disable-slash-commands --print"\n', {mode:0o755});
+  }
+  const moduleUrl = new URL('./adapters.mjs', import.meta.url).href;
+  const probe = `
+    const {createAdapters} = await import(process.argv[1]);
+    const [workspace,external,internal] = process.argv.slice(2);
+    for (const file of [external, internal]) {
+      const result = await createAdapters({workspace, liveEnabled:true, executablePaths:{codex:'', claude:'', antigravity:file}});
+      const agent = result.agents.find(a => a.id === 'antigravity');
+      console.log(JSON.stringify({installed:agent.installed, available:agent.available}));
+    }`;
+  for (const cwd of [home, path.parse(home).root]) {
+    const {stdout} = await promisify(execFile)(process.execPath, [
+      '--input-type=module', '-e', probe, moduleUrl, project, path.join(bin,binaryName), path.join(project,binaryName)
+    ], {cwd, env:{...process.env, HOME:home, USERPROFILE:home}});
+    const [vendor, local] = stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
+    assert.equal(vendor.installed, true);
+    if (process.platform !== 'win32') assert.equal(vendor.available, true);
+    assert.deepEqual(local, {installed:false,available:false});
+  }
 });
